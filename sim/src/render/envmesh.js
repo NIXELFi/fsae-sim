@@ -22,24 +22,10 @@
 //
 // Coordinates: world (x, y) -> GL (x, height, -y), like everything else.
 
+import { buildPaddock } from "./paddock.js";
+import { Foliage, broadleaf as leafy, conifer as piney, farTree, treeline } from "./foliage.js";
+
 // ---- palette (display space) ----------------------------------------------
-const TRUNK = [0.24, 0.18, 0.125];
-const BROADLEAF = [
-  [0.25, 0.31, 0.15],   // olive
-  [0.21, 0.31, 0.16],
-  [0.17, 0.27, 0.19],   // blue-green
-  [0.23, 0.33, 0.17],
-  [0.16, 0.25, 0.15],   // dark
-  [0.28, 0.32, 0.17],   // yellow olive
-];
-const CONIFER = [
-  [0.15, 0.25, 0.17],
-  [0.13, 0.22, 0.16],
-  [0.18, 0.27, 0.16],
-  [0.16, 0.26, 0.21],
-];
-const FAR_TREES = [0.13, 0.18, 0.13];
-const FAR_TREES_2 = [0.15, 0.20, 0.15];
 const HILL = [0.19, 0.25, 0.15];
 
 const STAND_SEATS = [
@@ -103,7 +89,7 @@ function rng(seed) {
 
 // ---- builder ----------------------------------------------------------------
 class Builder {
-  constructor() { this.p = []; this.n = []; this.c = []; this.xf = null; }
+  constructor() { this.p = []; this.n = []; this.c = []; this.xf = null; this.leaves = new Foliage(); }
 
   /** Everything emitted until `unplace()` is rotated about y by `ang` and moved to (x, z). */
   place(x, z, ang) { this.xf = { x, z, c: Math.cos(ang), s: Math.sin(ang) }; }
@@ -245,87 +231,29 @@ function loopPoint(hx, hy, D, s) {
 }
 
 // ---- trees ------------------------------------------------------------------
-function trunk(b, x, z, h, r, sides, phase) {
-  const flare = Math.min(0.5, h * 0.2);
-  const profile = [[0, r * 1.8], [flare, r * 1.15], [h * 0.45, r * 0.95], [h, r * 0.6]];
-  // Darker at the foot, where the bark is wet and shaded.
-  b.frustums(x, z, profile, sides, phase, (y) => scale(TRUNK, 0.7 + 0.3 * smoothstep(0, h * 0.5, y)));
-}
-
-/** Conifer: 3-4 offset canopy tiers of decreasing radius with a slight lean. */
-function conifer(b, x, z, h, rand) {
-  const c = scale(CONIFER[Math.floor(rand() * CONIFER.length)], 0.88 + rand() * 0.24);
-  const under = scale(c, 0.5);
-  const tiers = 3 + (rand() < 0.5 ? 1 : 0);
-  const leanA = rand() * Math.PI * 2, lean = rand() * 0.05;
-  const r0 = h * (0.17 + rand() * 0.06);
-  trunk(b, x, z, h * 0.45, h * 0.02 + 0.06, 7, rand() * 6.28);
-  let y = h * 0.16;
-  for (let t = 0; t < tiers; t++) {
-    const f = 1 - t / tiers;
-    const r = r0 * (0.4 + 0.6 * f) * (0.9 + 0.2 * rand());
-    const th = h * (0.34 + 0.06 * rand()) * (0.7 + 0.3 * f);
-    const lx = Math.cos(leanA) * lean * y + (rand() - 0.5) * r * 0.3;
-    const lz = Math.sin(leanA) * lean * y + (rand() - 0.5) * r * 0.3;
-    b.cone(x + lx, y, z + lz, r, th, 9, rand() * 6.28, c, under);
-    y += th * (0.42 + 0.1 * rand());
-  }
-}
-
-/** Broadleaf: a lumpy crown of 5-8 overlapping ellipsoids on a trunk. */
-function broadleaf(b, x, z, h, rand) {
-  const c = scale(BROADLEAF[Math.floor(rand() * BROADLEAF.length)], 0.9 + rand() * 0.2);
-  const R = h * (0.30 + rand() * 0.12);
-  const yC = h - R;
-  trunk(b, x, z, yC + R * 0.2, h * 0.026 + 0.08, 8, rand() * 6.28);
-  const n = 5 + Math.floor(rand() * 4);
-  for (let k = 0; k < n; k++) {
-    const big = k === 0;
-    const s = big ? 0.85 : 0.45 + rand() * 0.3;
-    const dir = rand() * Math.PI * 2, dist = big ? 0 : R * (0.35 + rand() * 0.4);
-    const dy = big ? 0 : (rand() - 0.35) * R * 0.7;
-    const cc = scale(c, 0.92 + rand() * 0.16);
-    b.ellipsoid(
-      x + Math.cos(dir) * dist, yC + dy, z + Math.sin(dir) * dist,
-      R * s * (0.9 + 0.2 * rand()), R * s * (0.75 + 0.2 * rand()), R * s * (0.9 + 0.2 * rand()),
-      8, 4, rand() * 6.28,
-      // Darker underside so the crown rounds even in flat light.
-      (ny) => scale(cc, 0.55 + 0.45 * smoothstep(-0.6, 0.5, ny)),
-    );
-  }
-}
-
-function tree(b, x, z, h, rand, coniferBias = 0.5) {
-  if (rand() < coniferBias) conifer(b, x, z, h, rand);
-  else broadleaf(b, x, z, h, rand);
+/** A tree standing at height g: solids into `b`, leaves into `b.leaves`. */
+function tree(b, x, z, h, rand, coniferBias = 0.5, g = 0) {
+  if (rand() < coniferBias) piney(b, b.leaves, x, g, z, h, rand);
+  else leafy(b, b.leaves, x, g, z, h, rand);
 }
 
 // ---- horizon ----------------------------------------------------------------
 /**
- * A ring of jagged tree-silhouette strip around the loop at clearance D,
- * facing inward. Heights come from a few sine terms that divide the loop's
- * length, so the ring closes without a seam, plus per-vertex jitter.
+ * The woods on the horizon: the painted treeline run round the loop at
+ * clearance D, facing inward, its height wandering so the top is not a rule.
  */
-function horizonBand(b, cx, cy, hx, hy, D, spacing, colour, hScale, rand) {
-  const total = loopLength(hx, hy, D);
-  const n = Math.max(16, Math.round(total / spacing));
-  const k1 = Math.max(1, Math.round(total / 160));
-  const k2 = Math.max(1, Math.round(total / 48));
-  const k3 = Math.max(1, Math.round(total / 17));
-  const ph = [rand() * 6.28, rand() * 6.28, rand() * 6.28];
+function horizonBand(b, cx, cy, hx, hy, D, colour, h, tile, rand) {
+  const total = loopLength(hx, hy, D), n = Math.max(24, Math.round(total / 45));
+  // A whole number of tiles, so the ring closes without a seam.
+  const T = total / Math.max(1, Math.round(total / tile));
   const pts = [];
+  for (let i = 0; i <= n; i++) { const [px, py, nx, ny] = loopPoint(hx, hy, D, (i % n) / n * total); pts.push([cx + px, cy + py, nx, ny]); }
+  let s = 0; const off = rand() * T;
+  const chord = pts.slice(1).reduce((q, p, i) => q + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0), k = total / chord;
   for (let i = 0; i < n; i++) {
-    const s = (i / n) * total, t = (s / total) * Math.PI * 2;
-    let h = 8 + 3.2 * Math.sin(k1 * t + ph[0]) + 2.2 * Math.sin(k2 * t + ph[1]) + 1.6 * Math.sin(k3 * t + ph[2]) + rand() * 1.8;
-    h = Math.max(2.5, h) * hScale;
-    const [px, py, nx, ny] = loopPoint(hx, hy, D, s);
-    pts.push([cx + px, cy + py, h, nx, ny]);
-  }
-  for (let i = 0; i < n; i++) {
-    const p = pts[i], q = pts[(i + 1) % n];
-    // Inward in world is (-nx, -ny); GL z is -world y.
-    const nrm = norm3(-(p[3] + q[3]) / 2, 0.35, (p[4] + q[4]) / 2);
-    b.quad([p[0], -0.6, -p[1]], [q[0], -0.6, -q[1]], [q[0], q[2], -q[1]], [p[0], p[2], -p[1]], colour, nrm);
+    const p = pts[i], q = pts[i + 1], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    treeline(b.leaves, p[0], -p[1], q[0], -q[1], -1.5, h, off + s, T / k, -(p[2] + q[2]) / 2, (p[3] + q[3]) / 2, colour);
+    s += L;
   }
 }
 
@@ -597,9 +525,10 @@ const SHAPES = [garage, office, shed];
  *  seeded random source, and `tree(b, x, z, h, rand, coniferBias)`. */
 export const sceneryKit = { Builder, rng, tree };
 
-export function buildEnvironmentMesh(bounds, kind = "course") {
+export function buildEnvironmentMesh(bounds, kind = "course", track = null) {
   const b = new Builder();
-  const venue = kind === "venue";
+  const site = kind === "site";      // round a real site: only what is past its edge
+  const venue = kind === "venue" || site;
   const rand = rng(venue ? 7331 : 1337);
   const cx = (bounds.minX + bounds.maxX) / 2;
   const cy = (bounds.minY + bounds.maxY) / 2;
@@ -645,7 +574,7 @@ export function buildEnvironmentMesh(bounds, kind = "course") {
       const y = cy + (i - 1) * pitch + (rand() - 0.5) * 8;
       placeBuilding(x, y, -1, 0, SHAPES[(i + 1) % 3], 16 + rand() * 18, 5 + rand() * 4, 12 + rand() * 6);
     }
-  } else {
+  } else if (!site) {
     // A venue already has its grandstand; a garage row behind the paddock.
     for (let i = 0; i < 4; i++) {
       const x = bounds.minX + (i + 0.5) * (hx * 2 / 4);
@@ -656,7 +585,7 @@ export function buildEnvironmentMesh(bounds, kind = "course") {
   // ---- woods: clumps and loners on the offset loop, with gaps --------------
   const D0 = venue ? 70 : 165;
   const total0 = loopLength(hx, hy, D0);
-  const nA = Math.min(170, Math.max(60, Math.round(total0 / 12)));
+  const nA = site ? 0 : Math.min(170, Math.max(60, Math.round(total0 / 12)));
   const step = total0 / nA;
   for (let i = 0; i < nA; i++) {
     const s = (i + rand() * 0.7) * step;
@@ -677,7 +606,7 @@ export function buildEnvironmentMesh(bounds, kind = "course") {
   // A sparser band further out, for depth.
   const D1 = D0 + 60;
   const total1 = loopLength(hx, hy, D1);
-  const nB = Math.min(90, Math.round(total1 / 40));
+  const nB = site ? 0 : Math.min(90, Math.round(total1 / 40));
   for (let i = 0; i < nB; i++) {
     const s = (i + rand()) * (total1 / nB);
     const [px, py, nx, ny] = loopPoint(hx, hy, D1, s);
@@ -702,14 +631,16 @@ export function buildEnvironmentMesh(bounds, kind = "course") {
   }
 
   // ---- horizon: two silhouette rings and a couple of low hills -------------
-  // The renderer's fog is 1 - exp(-(d/520)^1.6): 0.5 at 400 m, 0.85 at
-  // 700 m, 0.96 at 950 m. A ring at 1.2 km would be sky-coloured, so the
-  // rings sit where the fog still leaves them a faint dark band across an
-  // autocross-sized lot. If the fog scale grows, push HORIZON out with it
-  // (about 0.75x the fog's scale distance keeps the same look).
-  const HORIZON = venue ? 300 : 380;
-  horizonBand(b, cx, cy, hx, hy, HORIZON, 5, FAR_TREES, 1.0, rand);
-  horizonBand(b, cx, cy, hx, hy, HORIZON + 70, 6, FAR_TREES_2, 1.3, rand);
+  // Deep woods first -- crossed pictures of trees, thinning outward -- then two
+  // painted treelines behind them, the far one taller and already in the haze.
+  const HORIZON = site ? 60 : venue ? 300 : 380;
+  for (let i = 0; i < (site ? 2600 : 1100); i++) {
+    const D = (site ? 14 : D1 + 30) + rand() * rand() * (HORIZON + 40);
+    const [px, py] = loopPoint(hx, hy, D, rand() * loopLength(hx, hy, D));
+    if (!isBlocked(cx + px, cy + py)) farTree(b.leaves, cx + px, -0.3, -(cy + py), 9 + rand() * 9, rand);
+  }
+  horizonBand(b, cx, cy, hx, hy, HORIZON + 30, [0.27, 0.35, 0.19], 19, 150, rand);
+  horizonBand(b, cx, cy, hx, hy, HORIZON + 190, [0.23, 0.31, 0.19], 27, 210, rand);
   const DH = HORIZON + 130;
   const totalH = loopLength(hx, hy, DH);
   const fracs = venue ? [0.06, 0.38, 0.70] : [0.10, 0.62];
@@ -718,5 +649,16 @@ export function buildEnvironmentMesh(bounds, kind = "course") {
     hill(b, cx + px, cy + py, Math.atan2(nx, -ny), 600 + rand() * 300, 260, 38 + rand() * 20, rand);
   }
 
-  return b.mesh();
+  const m = b.mesh();
+  if (track) {
+    // The event on the lot: paddock, workers, start (render/paddock.js).
+    const pd = buildPaddock(track, (x, y, r) => x - r > bounds.minX - 100 && x + r < bounds.maxX + 100 && y - r > bounds.minY - 100 && y + r < bounds.maxY + 100,
+      () => 0, rng(2026));
+    const join = (a, c) => { const o = new Float32Array(a.length + c.length); o.set(a); o.set(c, a.length); return o; };
+    const plain = new Float32Array(m.count * 3); for (let i = 0; i < plain.length; i += 3) plain[i] = -1;
+    m.paddock = pd.stats;
+    Object.assign(m, { position: join(m.position, pd.p), normal: join(m.normal, pd.n), color: join(m.color, pd.c), mat: join(plain, pd.m), count: m.count + pd.p.length / 3 });
+  }
+  m.leaves = b.leaves.mesh();
+  return m;
 }

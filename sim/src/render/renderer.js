@@ -33,6 +33,8 @@ import { buildEnvironmentMesh } from "./envmesh.js";
 import { buildSiteMeshes, SITE_DROP_M } from "./sitemesh.js";
 import { PRESETS } from "./quality.js";
 import { bakeCockpitPvs, visibleIndex } from "./cockpitPvs.js";
+import { WorldTextures } from "./worldtex.js";
+import { chunked, frustumPlanes, boxVisible } from "./foliage.js";
 
 // Far enough that a cone arrives out of the fog rather than popping in on
 // the endurance straights; the instance buffer holds 4096, plenty.
@@ -61,6 +63,13 @@ const A_UV = 3;
 const A_MAT = 4;  // EXPERIMENT: car program only (props use 4 for iDown)
 const LIVERY_UNIT = 2;
 const SITE_ORTHO_UNIT = 5, SITE_CLASS_UNIT = 6;
+/** The world's baked textures (worldtex.js) and the scenery's shadow map keep
+ *  a unit each for the life of the context, so no pass has to rebind them. */
+const SCENE_SHADOW_UNIT = 3, CLOUD_UNIT = 4, ASPHALT_UNIT = 7, MACRO_UNIT = 8, GRASS_UNIT = 9, FOLIAGE_UNIT = 10;
+/** The scenery's shadow map: half its width, and how far the car may wander
+ *  from its centre before it is drawn again. Everything in it stands still, so
+ *  between those moments its shadows cost one texture tap. */
+const SCENE_SHADOW_HALF = 320, SCENE_SHADOW_STEP = 110;
 const A_POS = 0, A_NORMAL = 1, A_COLOR = 2, I_OFFSET = 3, I_DOWN = 4, I_CONE = 5, I_DIR = 6;
 /** Floats per prop instance: offset(3), down(1), cone(1), dir(1). The cone
  *  flag tells PROP_FS which props get the reflective collar; it used to be a
@@ -80,13 +89,13 @@ const DASH_TEX_W = 768, DASH_TEX_H = 462;
 /** How bright the panel is, in the scene's linear units. A dash in daylight
  *  is about as bright as sunlit white paper -- enough to read against the
  *  sky, not so much that it glows. */
-const DASH_NITS = 1.9;
+const DASH_NITS = 1.45;
 
 // Sun: mid-afternoon, from the south-EAST (GL +z is world south, so a
 // positive z component is a sun on the south side and positive x is east),
 // high enough that a 15 m grandstand throws a shadow without the cones
 // throwing 3 m ones.
-const SUN = normalize([0.42, 0.74, 0.52]);
+const SUN = normalize([0.52, 0.66, 0.54]);
 
 /**
  * Sun and sky radiance from the sun's elevation.
@@ -116,14 +125,10 @@ function sunSky(sun) {
   // Sky brightness follows the sun's height; its hue is the scattered
   // complement of the beam, so it goes deeper blue as the sun climbs.
   const day = Math.pow(Math.max(sun[1], 0.0), 0.6);
-  const zenith = [0.135, 0.285, 0.64].map((c) => c * (0.25 + 0.90 * day));
+  const zenith = [0.105, 0.235, 0.56].map((c) => c * (0.25 + 0.90 * day));
   // Horizon: the long path scatters everything, so it is brighter and less
-  // saturated than the zenith, tinted by the (already warmed) sun. The haze
-  // term is held down (0.55) and the zenith's share up (0.70): with the haze
-  // at full strength the horizon came out nearly neutral grey, and since it
-  // is also the fog colour and a third of the frame, the whole image went
-  // milky. A clear sky at this elevation is bluer than that.
-  const horizon = [0, 1, 2].map((i) => zenith[i] * 0.70 + (0.28 + 0.20 * T[i]) * 0.55 * (0.30 + 0.80 * day));
+  // saturated than the zenith, tinted by the (already warmed) sun.
+  const horizon = [0, 1, 2].map((i) => zenith[i] * 0.50 + (0.34 + 0.24 * T[i]) * 0.80 * (0.30 + 0.80 * day));
   const skyAvg = [0, 1, 2].map((i) => zenith[i] * 0.45 + horizon[i] * 0.55);
   // Linear, the lot: exactly `toLinear` of the asphalt albedo GROUND_FS
   // authors (0.27, 0.275, 0.285 in display space), so the bounce that lights
@@ -179,9 +184,6 @@ function displayEncode(c, exposure) {
  * exposure, an ACES-style filmic curve and the sRGB transfer.
  */
 const COMMON_FS = `
-// The fragment default for integers is mediump; the lattice hash below mixes
-// 32-bit words and needs all of them.
-precision highp int;
 uniform vec3 uSun;
 uniform vec3 uCam;
 uniform float uTime;      // seconds; drifts the cloud layer
@@ -196,84 +198,15 @@ uniform highp sampler2DShadow uShadow1;
 uniform mat4 uShadowMat0;
 uniform mat4 uShadowMat1;
 uniform vec2 uShadowTexel;  // metres per texel, cascade 0 and 1
+uniform highp sampler2DShadow uShadowScene;  // the standing scenery's own map
+uniform mat4 uShadowMatScene;
+uniform float uSceneTexel;  // metres per texel, 0 while there is no map
+uniform sampler2D uClouds;
+uniform sampler2D uMacro;
 
 const float PI = 3.14159265;
 
 vec3 toLinear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
-
-// Lattice hash by integer bit mixing (pcg2d). The usual fract(sin(dot()))
-// hash feeds sin() an argument of ~1e7 once the lattice coordinate is a
-// world position at the far end of the MIS lot (p * 64 at 1300 m), where a
-// float32 has no fractional bits left, and the noise there collapsed into
-// axis-aligned streaks. Integers do not lose precision with distance.
-float hash(vec2 p) {
-  uvec2 v = uvec2(ivec2(p)) * uvec2(1664525u, 1013904223u);
-  v.x += v.y * 1664525u; v.y += v.x * 1664525u;
-  v ^= v >> 16u;
-  v.x += v.y * 1664525u; v.y += v.x * 1664525u;
-  v ^= v >> 16u;
-  return float(v.x ^ v.y) * (1.0 / 4294967296.0);
-}
-float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
-             mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
-float fbm(vec2 p) {
-  return noise(p) * 0.5 + noise(p * 2.03) * 0.25 + noise(p * 4.11) * 0.125 + noise(p * 8.3) * 0.0625;
-}
-
-// ---- footprint-faded noise, for surfaces --------------------------------
-// \`px\` is how many metres of surface one pixel covers (fwidth of the
-// world coordinate, taken ONCE per fragment outside any branch, since
-// derivatives are undefined inside non-uniform control flow) and \`freq\` is
-// the octave's cells per metre, so px * freq is cells per pixel. Past about
-// half a cell the octave is above Nyquist and the only thing it can add is
-// sparkle, so it is faded to its mean instead of sampled. The old fade was
-// by distance, which cannot work: the footprint depends on the grazing
-// angle, and from a seat 0.7 m off the deck the 16 mm and 45 mm octaves
-// were past Nyquist from 4 m out while the fade still had them at 90%.
-// That was the shimmer over most of the lot.
-float octaveFade(float px, float freq) { return 1.0 - smoothstep(0.3, 0.8, px * freq); }
-float anoise(vec2 p, float freq, float px) {
-  float k = octaveFade(px, freq);
-  // Skipping the lattice lookups once an octave is faded out is what keeps
-  // the far half of the ground cheaper than it was.
-  return k > 0.0 ? mix(0.5, noise(p * freq), k) : 0.5;
-}
-float afbm(vec2 p, float freq, float px) {
-#if Q_DETAIL == 0
-  // Two octaves, renormalised so the mean and the spread stay put.
-  return (anoise(p, freq, px) * 0.5 + anoise(p, freq * 2.03, px) * 0.25) / 0.75;
-#else
-  return anoise(p, freq, px) * 0.5 + anoise(p, freq * 2.03, px) * 0.25
-       + anoise(p, freq * 4.11, px) * 0.125 + anoise(p, freq * 8.3, px) * 0.0625;
-#endif
-}
-
-// ---- lot relief --------------------------------------------------------
-// The seal-coat patching of the lot as a height field, and its normal by
-// finite difference. Asphalt is not a plane: it settles and is patched at
-// the metre scale, and that gentle undulation is what breaks the sun's glare
-// into the mottled sheen a real lot has. On a perfectly flat plane the GGX
-// lobe is one uniform smear, which is what read as a plastic sheet. Two
-// octaves and a few centimetres of relief, so it stays subtle; the octaves
-// fade with footprint like everything else, so far away it is flat again.
-float lotHeight(vec2 p, float px) {
-  return anoise(p, 0.7, px) * 0.6 + anoise(p, 1.9, px) * 0.4;
-}
-vec3 lotNormal(vec2 p, float px, float h0) {
-#if Q_DETAIL == 0
-  return vec3(0.0, 1.0, 0.0);
-#else
-  float e = max(0.12, px);         // never step less than a pixel: that aliases too
-  float hx = lotHeight(p + vec2(e, 0.0), px);
-  float hz = lotHeight(p + vec2(0.0, e), px);
-  const float AMP = 0.035;         // metres of relief per unit of the field
-  return normalize(vec3((h0 - hx) * AMP / e, 1.0, (h0 - hz) * AMP / e));
-#endif
-}
 
 // ---- sky ---------------------------------------------------------------
 // The one sky the sky quad, the ambient term, the fog and the paint's
@@ -292,35 +225,28 @@ vec3 skyGradient(vec3 d) {
   return c;
 }
 
-// Thin high cloud: noise on the sky projected to a plane, drifting slowly,
-// lit by the sun so it is brighter than the blue behind it -- about 1.7x the
-// horizon, which is where sunlit cloud sits against a clear sky; at the
-// horizon's own radiance it was grey. It lives HERE and not in the sky
-// shader so that the clearcoat reflection and the fog see the same sky as
-// the backdrop: a paint reflecting a featureless gradient has nothing to
-// slide across a curved panel, and read as matte however glossy it was.
-vec3 skyRadiance(vec3 d) {
+// The clouds are baked (worldtex.js): sunlit energy, ambient energy and
+// coverage, premultiplied, over the upper hemisphere. One tap, so the sky,
+// the paint and the glass can all afford the same real clouds; \`lod\` blurs
+// them for a surface too rough to mirror them. The map turns very slowly.
+vec3 skyRadianceLod(vec3 d, float lod) {
   vec3 c = skyGradient(d);
-  if (d.y > 0.02) {
-    vec2 uv = d.xz / (d.y + 0.15) * 1.6 + vec2(uTime * 0.004, uTime * 0.0015);
-    float n = noise(uv) * 0.5 + noise(uv * 2.1 + 3.7) * 0.3 + noise(uv * 4.3 + 9.1) * 0.2;
-    float cloud = smoothstep(0.52, 0.78, n) * smoothstep(0.02, 0.22, d.y) * 0.6;
-    float cs = max(dot(d, uSun), 0.0);
-    // Paler than the sky behind it (mostly neutral at the horizon's
-    // luminance, a touch warm) and brighter, more so toward the sun.
-    float hl = dot(uHorizon, vec3(0.30, 0.59, 0.11));
-    vec3 cloudCol = mix(uHorizon, vec3(hl) * vec3(1.03, 1.0, 0.95), 0.7)
-                  * 1.7 * (0.85 + 0.25 * cs * cs * cs);
-    c = mix(c, cloudCol, cloud);
-  }
-  return c;
+  if (d.y <= 0.004) return c;
+  float a = uTime * 0.0004, ca = cos(a), sa = sin(a);
+  vec2 q = d.xz / (1.0 + d.y);
+  q = vec2(ca * q.x - sa * q.y, sa * q.x + ca * q.y);
+  vec4 t = textureLod(uClouds, q * 0.5 + 0.5, lod);
+  return c * (1.0 - t.a) + uSunCol * t.r * 0.92 + mix(vec3(dot(uHorizon, vec3(0.30, 0.59, 0.11))), uHorizon, 0.6) * t.g * 0.86;
 }
+vec3 skyRadiance(vec3 d) { return skyRadianceLod(d, 0.0); }
 
 // Diffuse irradiance for a normal: sky above, the bounced lot below, and the
 // horizon band for anything facing sideways.
 vec3 ambientFor(vec3 n) {
   float up = n.y * 0.5 + 0.5;
-  vec3 sky = mix(uHorizon, uZenith, 0.45);
+  vec3 sky = mix(uHorizon, uZenith, 0.40);
+  // Cloud and haze in the dome whiten what falls into the shade.
+  sky = mix(vec3(dot(sky, vec3(0.30, 0.59, 0.11))), sky, 0.62) * 1.12;
   vec3 amb = mix(uGround, sky, up);
   return mix(amb, uHorizon, (1.0 - abs(n.y)) * 0.25);
 }
@@ -359,16 +285,52 @@ float cascade(highp sampler2DShadow tex, mat4 m, vec3 world, vec3 n, float texel
 #endif
 }
 
-float shadowAt(vec3 world, vec3 n) {
+// Drifting cloud shade on the ground: broad, soft, and never dark enough to
+// hide a cone. It is what keeps a kilometre of flat lot from being one tone.
+float cloudShade(vec3 world) {
+#if Q_SHADOWS == 0
+  return 0.95;                 // Low: a texture read off every lit pixel
+#else
+  float t = texture(uMacro, world.xz / 1150.0 + vec2(uTime * 0.0011, uTime * 0.0006)).a;
+  return 1.0 - 0.34 * smoothstep(0.56, 0.76, t);
+#endif
+}
+
+float sceneShadow(vec3 world, vec3 n) {
 #if Q_SHADOWS == 0
   return 1.0;
+#else
+  if (uSceneTexel <= 0.0) return 1.0;
+  vec3 p = (uShadowMatScene * vec4(world + n * uSceneTexel * 1.6, 1.0)).xyz;
+  vec2 e = min(p.xy, 1.0 - p.xy);
+  float inside = smoothstep(0.0, 0.05, min(e.x, e.y));
+  if (inside <= 0.0 || p.z > 1.0) return 1.0;
+  float z = p.z - 0.0006;
+#if Q_SHADOWS < 2
+  float s = texture(uShadowScene, vec3(p.xy, z));
+#else
+  float r = 0.8 / float(textureSize(uShadowScene, 0).x);
+  float s = 0.5 * (texture(uShadowScene, vec3(p.xy + POISSON[0] * r, z)) + texture(uShadowScene, vec3(p.xy + POISSON[2] * r, z)));
+#endif
+  return mix(1.0, s, inside);
+#endif
+}
+
+// For what stands well off the course -- buildings, trees -- where the car and
+// the cones never throw a shadow: the cascades are left out.
+float farShadowAt(vec3 world, vec3 n) { return cloudShade(world) * sceneShadow(world, n); }
+
+float shadowAt(vec3 world, vec3 n) {
+  float base = cloudShade(world) * sceneShadow(world, n);
+#if Q_SHADOWS == 0
+  return base;
 #else
   float ndl = max(dot(n, uSun), 0.0);
   float in0, in1;
   float s0 = cascade(uShadow0, uShadowMat0, world, n, uShadowTexel.x, ndl, in0);
-  if (in0 >= 1.0) return s0;
+  if (in0 >= 1.0) return base * s0;
   float s1 = cascade(uShadow1, uShadowMat1, world, n, uShadowTexel.y, ndl, in1);
-  return mix(mix(1.0, s1, in1), s0, in0);
+  return base * mix(mix(1.0, s1, in1), s0, in0);
 #endif
 }
 
@@ -413,12 +375,12 @@ vec3 shade(vec3 albedo, vec3 n, vec3 world, float shadow,
   // wide, and most of it lands below the horizon of the surface.
   float gl = (1.0 - rough) * (1.0 - rough);
   vec3 Fenv = F0 + (max(vec3(gl), F0) - F0) * fv;
-  // A rough surface's lobe is wider than a cloud, so it sees the gradient
-  // and skips the three noise lookups; anything glossy reflects the clouds.
-#if Q_DETAIL == 0
-  vec3 sky = skyGradient(r);
+  // The clouds blur with roughness (the map's mips); a properly rough lobe is
+  // wider than a cloud and sees only the gradient.
+#if Q_SHADOWS == 0
+  vec3 sky = skyGradient(r);   // Low: only the clearcoat below mirrors clouds
 #else
-  vec3 sky = rough < 0.5 ? skyRadiance(r) : skyGradient(r);
+  vec3 sky = rough < 0.6 ? skyRadianceLod(r, rough * 9.0) : skyGradient(r);
 #endif
   vec3 env = mix(sky, amb, rough * rough);
   c += env * Fenv * (1.0 - 0.5 * rough);
@@ -430,20 +392,21 @@ vec3 shade(vec3 albedo, vec3 n, vec3 world, float shadow,
     float cF = 0.04 + 0.96 * fw;
     float cG = (ndv / (ndv * 0.95 + 0.05)) * (ndl / (ndl * 0.95 + 0.05));
     c += clearcoat * cD * cG * cF / max(4.0 * ndv * ndl, 1e-3) * PI * sun;
-    c += clearcoat * sky * (0.03 + 0.72 * fv);
+    c += clearcoat * (rough < 0.6 ? skyRadianceLod(r, 1.0) : sky) * (0.035 + 0.80 * fv);
   }
   return c;
 }
 
 // ---- fog ---------------------------------------------------------------
-// Toward the sky's own colour in that direction, so the ground dissolves
-// into the horizon rather than stopping at an edge.
+// Clear-day haze: a tree line at 400 m keeps its colour, one at 2 km is going
+// blue. It used to be half fog at 400 m, which put the whole site in milk.
+// Toward the horizon's own colour, warmer looking into the sun.
 vec3 applyFog(vec3 c, vec3 world) {
   vec3 d = world - uCam;
   float dist = length(d);
-  float f = 1.0 - exp(-pow(dist / 520.0, 1.6));
-  vec3 dir = d / dist;
-  vec3 fc = skyRadiance(vec3(dir.x, max(dir.y, 0.0) * 0.5, dir.z));
+  float f = 1.0 - exp(-pow(dist / 1900.0, 1.45));
+  float cs = max(dot(d / dist, uSun), 0.0);
+  vec3 fc = uHorizon * 0.80 + uSunCol * 0.045 * cs * cs * cs * cs;
   return mix(c, fc, f);
 }
 
@@ -454,7 +417,7 @@ vec3 aces(vec3 x) {
 vec4 finish(vec3 lin) {
   // Gentle vignette: draws the eye to the road, and sells the lens.
   vec2 q = gl_FragCoord.xy * uInvRes - 0.5;
-  float vig = 1.0 - 0.32 * pow(dot(q, q) * 2.6, 1.3);
+  float vig = 1.0 - 0.20 * pow(dot(q, q) * 2.6, 1.3);
   vec3 c = aces(lin * uExposure * vig);
   // A mild S-curve in DISPLAY space, pivoting at display 0.5 (linear 0.22,
   // near mid-grey): a little more contrast through the mid-tones with the
@@ -506,7 +469,7 @@ void main() {
   // The panel is authored in sRGB on a 2D canvas; the scene is linear.
   vec3 lin = pow(texture(uPanel, vUv).rgb, vec3(2.2)) * uNits;
   vec2 q = gl_FragCoord.xy * uInvRes - 0.5;
-  float vig = 1.0 - 0.32 * pow(dot(q, q) * 2.6, 1.3);
+  float vig = 1.0 - 0.20 * pow(dot(q, q) * 2.6, 1.3);
   vec3 g = pow(aces(lin * uExposure * vig), vec3(1.0 / 2.2));
   // The same display-space S-curve as \`finish\`, for the same reason the
   // exposure and vignette are here: the panel must sit IN the image.
@@ -542,7 +505,7 @@ void main() {
 
   // Below the horizon there is nothing but the ground plane, which is fogged
   // to the same colour; a slightly darker band there hides any seam.
-  if (y < 0.0) c = uHorizon;
+  if (y < 0.0) c = uHorizon * 0.80;
   frag = finish(c);
 }`;
 
@@ -596,6 +559,45 @@ void main() {
   gl_Position = uViewProj * vec4(aPos, 1.0);
 }`;
 
+/** Asphalt and grass from the baked tiles, shared by the lot and the site.
+ *  Two scales of the same tile, the second turned, so the repeat never lines
+ *  up; the mips do the distance fade the noise octaves used to do by hand. */
+const SURFACE_GLSL = `
+uniform sampler2D uAsphalt;
+uniform sampler2D uGrassT;
+uniform vec4 uTileMean;     // the tiles' own averages: asphalt R, macro R, grass R, grass G
+// The gradients of the ground position are taken once, outside: these are
+// called inside branches, where implicit ones are undefined.
+#define TILE(T, M, K) textureGrad(T, (M) * p / K, (M) * dx / K, (M) * dy / K)
+// Metres of relief are in the normal; the tone is a RATIO to the tile's mean.
+void asphaltAt(vec2 p, vec2 dx, vec2 dy, out float tone, out vec3 n, out float rough) {
+  vec4 a = TILE(uAsphalt, 1.0, 1.7);
+  vec4 m = TILE(uMacro, 1.0, 46.0);
+  float am = uTileMean.x, mm = uTileMean.y;
+  tone = a.r / am;
+#if Q_DETAIL > 0
+  vec4 b = TILE(uAsphalt, mat2(0.80, 0.60, -0.60, 0.80), 6.3);
+  tone *= 0.62 + 0.38 * b.r / am;
+  float far = TILE(uMacro, mat2(0.6, -0.8, 0.8, 0.6), 211.0).r;
+#else
+  float far = mm;
+#endif
+  tone *= 1.0 + 0.62 * (m.r - mm) + 0.55 * (far - mm);
+  tone *= 1.0 - 0.62 * m.g;                    // cracks
+  tone *= 1.0 - 0.30 * m.b;                    // drips and stains
+  n = normalize(vec3(a.g - 0.5, 0.85, a.b - 0.5));
+  rough = 0.86 - 0.20 * m.b - 0.10 * (m.r - mm);
+}
+vec3 grassAt(vec2 p, vec2 dx, vec2 dy, out vec3 n) {
+  vec4 g = TILE(uGrassT, 1.0, 2.6);
+  vec4 g2 = TILE(uGrassT, mat2(0.75, 0.66, -0.66, 0.75), 9.7);
+  float broad = TILE(uMacro, 1.0, 97.0).r;
+  float tone = (g.r / uTileMean.z) * (0.55 + 0.45 * g2.r / uTileMean.z);
+  float dry = clamp(0.40 + 0.55 * (g.g - uTileMean.w) + 1.3 * (broad - 0.5), 0.0, 1.0);
+  n = normalize(vec3(g.b - 0.5, 0.75, g.a - 0.5));
+  return mix(vec3(0.245, 0.320, 0.140), vec3(0.420, 0.420, 0.225), dry) * sqrt(tone);
+}`;
+
 const GROUND_FS = `#version 300 es
 precision highp float;
 in vec3 vWorld;
@@ -609,55 +611,47 @@ uniform vec2 uLotCentre;
 uniform vec2 uLotHalf;
 ${COMMON_FS}
 ${CONTACT_GLSL}
+${SURFACE_GLSL}
 out vec4 frag;
 
 void main() {
   vec2 p = vWorld.xz;
-  // Surface metres per pixel, per axis and overall, for the footprint fades
-  // and the stripe filters. Once, here, outside every branch: derivatives
-  // are undefined inside non-uniform control flow (the grass block below).
-  // Floored so the smoothstep edges below can never coincide.
+  // Surface metres per pixel per axis, for the painted stripes' coverage.
   vec2 dp = max(fwidth(p), vec2(1e-4));
-  float px = max(dp.x, dp.y);
-
-  // ---- asphalt: aggregate speckle, coarse patching, a few seal-coat seams --
-  // Every octave is faded by its own footprint (see anoise), to its mean, so
-  // the average albedo -- and therefore the exposure -- is the same near and
-  // far; only the sparkle goes.
-#if Q_DETAIL == 0
-  // The 64/m octave held at its mean, so the speckle keeps its contrast
-  // instead of the coarse octave taking the whole weight.
-  float fine = anoise(p, 22.0, px) * 0.55 + 0.5 * 0.45;
-#else
-  float fine = anoise(p, 22.0, px) * 0.55 + anoise(p, 64.0, px) * 0.45;
-#endif
-  float wear = afbm(p, 0.09, px);
-  float seam = lotHeight(p, px);
-  vec3 asphalt = vec3(0.27, 0.275, 0.285);
-  // Kept gentle: a lot is one pour, and the coarse patching read as tiles.
-  asphalt *= 0.92 + 0.13 * wear;
-  asphalt *= 0.97 + 0.06 * smoothstep(0.55, 0.62, seam);
-  asphalt += (fine - 0.5) * 0.14;
+  vec2 dx = dFdx(p), dy = dFdy(p);
+  vec3 up = vec3(0.0, 1.0, 0.0);
+  float tone = 1.0, rough = 0.97; vec3 na = up, ng = up, grass = vec3(0.38);
+  float grassAmt;
+  // Most pixels are all one or all the other: only the seam pays for both.
 
 #ifdef SITE
-  // The real site: the ortho is the colour, the procedural surfaces only add
-  // the detail a 0.5 m texel cannot -- as a ratio to their own mean, which
-  // their footprint fades already converge to, so far away it is the photo.
+  // The real site: the photo says where the paint, the patches and the worn
+  // grass are; the tiles add what its 0.5 m texel cannot. The photo's own
+  // colour is pulled part way to a clean surface, since at eye height its
+  // compression and its baked-in shade read as smears.
   vec3 orthoC = texture(uOrtho, vUV).rgb;
   float cls = texture(uClass, vUV).r;
-  float paveW = smoothstep(0.18, 0.28, cls) * (1.0 - smoothstep(0.45, 0.55, cls));
-  float grassN = afbm(p, 0.35, px) * 0.6 + anoise(p, 6.0, px) * 0.4;
-  vec3 grassP = mix(vec3(0.27, 0.36, 0.17), vec3(0.42, 0.50, 0.22), grassN);
-  vec3 ratioA = asphalt / vec3(0.2485, 0.2525, 0.2625);
-  vec3 ratioG = grassP / vec3(0.345, 0.43, 0.195);
-  vec3 albedo = orthoC * mix(ratioG, ratioA, paveW);
-  float rough = mix(0.95, 0.78, paveW);
+  if (cls > 0.08 && cls < 0.56) asphaltAt(p, dx, dy, tone, na, rough);
+  if (cls < 0.305 || cls > 0.44) grass = grassAt(p, dx, dy, ng);
+  // Wobble the class edge with the grass itself, so it meets the asphalt in
+  // clumps rather than along the raster's half-metre steps.
+  float cw = cls + (grass.g - 0.38) * 0.22;
+  float paveW = smoothstep(0.17, 0.225, cw) * (1.0 - smoothstep(0.45, 0.55, cls));
+  float ol = dot(orthoC, vec3(0.30, 0.59, 0.11));
+  vec3 pave = mix(orthoC, vec3(ol) * vec3(1.01, 0.995, 0.96), 0.55) * 1.24 * tone;
+  vec3 turf = mix(orthoC * vec3(1.02, 1.08, 0.82), grass, 0.62) * mix(1.0, ol / 0.36, 0.45);
+  vec3 albedo = mix(turf, pave, paveW);
+  grassAmt = 1.0 - paveW;
 #else
+  vec2 q = abs(p - uLotCentre) - uLotHalf;
+  float edge = max(q.x, q.y);              // <0 inside the lot
+  if (edge < 1.5) asphaltAt(p, dx, dy, tone, na, rough);
+  if (edge > -0.4) grass = grassAt(p, dx, dy, ng);
+  vec3 asphalt = vec3(0.43, 0.425, 0.41) * tone;
   // Faded parking-stall lines. Real lot markings, and the main optical-flow
   // cue at speed: 2.75 m bays, 5.5 m deep, in double rows (two bays nose to
   // nose) with a 7 m drive aisle between the rows -- an 18 m module. The
-  // stripes run ONE way, across the row, and stop at the aisle. Drawing the
-  // 2.75 x 5.5 grid on both axes made the whole lot read as a tiled floor.
+  // stripes run ONE way, across the row, and stop at the aisle.
   //
   // Antialiased as coverage: each stripe edge is box-filtered over the
   // pixel's footprint along the stripe's own axis, so a 100 mm stripe that
@@ -668,49 +662,31 @@ void main() {
   float stripe = clamp((0.05 - ax) / dp.x + 0.5, 0.0, 1.0) - clamp((-0.05 - ax) / dp.x + 0.5, 0.0, 1.0);
   float m = mod(p.y, 18.0);                                   // position along the row's depth
   float aisle = smoothstep(5.5 - dp.y, 5.5 + dp.y, m) - smoothstep(12.5 - dp.y, 12.5 + dp.y, m);
-  float paint = stripe * (1.0 - aisle) * 0.42 * (1.0 - smoothstep(0.9, 2.0, dp.x));
-  paint *= 0.35 + 0.65 * anoise(p, 3.0, px);   // worn and patchy
-  asphalt = mix(asphalt, vec3(0.66, 0.65, 0.62), paint);
+  float paint = stripe * (1.0 - aisle) * 0.60 * (1.0 - smoothstep(0.9, 2.0, dp.x));
+  paint *= smoothstep(0.55, 1.05, tone) * (0.55 + 0.45 * rough);   // worn off the high stones
+  asphalt = mix(asphalt, vec3(0.74, 0.73, 0.69), paint);
 
   // ---- grass beyond the lot, with a concrete kerb along the edge ----------
-  vec2 q = abs(p - uLotCentre) - uLotHalf;
-  float edge = max(q.x, q.y);              // <0 inside the lot
-  vec3 albedo = asphalt;
-  float rough = 0.78;
-  if (edge > -0.5) {
-    float grassN = afbm(p, 0.35, px) * 0.6 + anoise(p, 6.0, px) * 0.4;
-    vec3 grass = mix(vec3(0.27, 0.36, 0.17), vec3(0.42, 0.50, 0.22), grassN);
-    grass *= 0.9 + 0.2 * anoise(p, 0.05, px);
-    vec3 kerb = vec3(0.60, 0.60, 0.57) * (0.9 + 0.2 * anoise(p, 9.0, px));
-    albedo = mix(asphalt, kerb, smoothstep(-0.05, 0.12, edge));
-    float grassAmt = smoothstep(0.45, 0.9, edge + 0.4 * (grassN - 0.5));
-    albedo = mix(albedo, grass, grassAmt);
-    rough = mix(rough, 0.95, grassAmt);
-  }
+  vec3 kerb = vec3(0.62, 0.61, 0.57) * (0.6 + 0.4 * tone);
+  vec3 albedo = mix(asphalt, kerb, smoothstep(-0.05, 0.12, edge));
+  grassAmt = smoothstep(0.45, 0.9, edge + (grass.g - 0.38) * 1.2);
+  albedo = mix(albedo, grass, grassAmt);
 #endif
 
-  // ---- lighting ----
-  // Worn asphalt goes glossier where the aggregate is polished, which is why
-  // a lot glares when you look toward the sun and not otherwise; GGX at this
-  // roughness does exactly that at grazing angles. The shading normal
-  // carries the lot's relief (lotNormal) so that glare is mottled rather
-  // than one sheet; the shadow lookup keeps the true plane, since the
-  // normal offset there is about the receiver's geometry, not its finish.
-  rough -= 0.10 * smoothstep(0.55, 0.62, seam) + 0.06 * wear;
-  vec3 up = vec3(0.0, 1.0, 0.0);
-  vec3 n = lotNormal(p, px, seam);
+  rough = mix(rough, 0.97, grassAmt);
+  // The shading normal carries the surface's grain; the shadow lookup keeps
+  // the true plane, since the bias there is about geometry, not finish.
+  vec3 n = normalize(mix(na, ng, grassAmt));
 #ifdef SITE
-  // The terrain's own slope (banking, grades), the lot relief on pavement only.
   vec3 tn = normalize(vNormal);
-  n = normalize(tn + (n - up) * paveW);
+  n = normalize(tn + (n - up));
   up = tn;
 #endif
   float sh = shadowAt(vWorld, up);
   // Contact darkening once, on the whole result: the sun under the car is
   // already the shadow map's job, and applying the AO to the direct term as
   // well as the total squared it under the tyres.
-  float ao = contactAO(p);
-  vec3 c = shade(toLinear(albedo), n, vWorld, sh, rough, 0.0, 0.0) * ao;
+  vec3 c = shade(toLinear(albedo), n, vWorld, sh, rough, 0.0, 0.0) * contactAO(p);
   frag = finish(applyFog(c, vWorld));
 }`;
 
@@ -768,6 +744,12 @@ void main() {
   gl_Position = uViewProj * vec4(aPos, 1.0);
 }`;
 
+// The driven line, laid OVER the lit ground: a darkening where the cars have
+// put rubber down, plus the painted start and finish bands. It used to be its
+// own opaque road with its own lighting, so a course was a black strip with a
+// hard edge drawn across the lot; as a darkening it inherits the asphalt, the
+// shadows and the haze under it, and it costs almost nothing.
+// Blended (ONE, SRC_ALPHA): dst = rgb + dst * a.
 const RIBBON_FS = `#version 300 es
 precision highp float;
 in float vS;
@@ -776,51 +758,33 @@ in vec3 vWorld;
 uniform float uLength;
 uniform float uClosed;
 ${COMMON_FS}
-${CONTACT_GLSL}
 out vec4 frag;
 
 void main() {
   vec2 p = vWorld.xz;
-  // Surface metres per pixel, for the footprint fades (see GROUND_FS).
-  vec2 dp = fwidth(p);
-  float px = max(dp.x, dp.y);
-
-  // Rubbered-in racing surface: darker than the surrounding lot, darkest in
-  // the middle where the cars actually run, with marbles at the edges. The
-  // speckle fades to its mean by footprint; the marbles fade out entirely,
-  // since they are a near-field detail with no mean worth keeping.
-  float mid = 1.0 - abs(vSide);
-  vec3 c = vec3(0.245, 0.248, 0.256) - 0.05 * smoothstep(0.1, 0.9, mid);
-  c *= 0.86 + 0.28 * afbm(p, 0.12, px);
-  c += (anoise(p, 18.0, px) - 0.5) * 0.06;
-  float marbles = smoothstep(0.86, 1.0, abs(vSide)) * anoise(p, 30.0, px) * octaveFade(px, 30.0);
-  c = mix(c, vec3(0.14, 0.14, 0.15), marbles * 0.5);
-  // Laid rubber is smoother than the lot around it.
-  float rough = 0.70 - 0.08 * smoothstep(0.1, 0.9, mid);
+  float side = abs(vSide);
+  vec4 m = texture(uMacro, p / 13.0);
+  float streak = texture(uMacro, vec2(vSide * 0.21 + 0.4, vS / 61.0)).r;
+  // Darkest where the tyres run, gone by the cones, broken up along the way.
+  float line = 1.0 - smoothstep(0.15, 1.0, side + (m.r - 0.5) * 0.35);
+  float rubber = line * (0.25 + 0.55 * streak) * 0.46;
+  // Marbles: a scatter of dark crumbs swept to the outside.
+  rubber = max(rubber, smoothstep(0.70, 0.92, side) * (1.0 - smoothstep(0.94, 1.0, side)) * m.b * 0.30);
+  float far = length(vWorld - uCam);
+  float keep = 1.0 - rubber * exp(-far / 520.0);
 
   // Start/finish: a painted chequer band. Autocross also gets one at the end.
-  float atStart = 1.0 - smoothstep(0.0, 1.2, vS);
-  float atEnd = uClosed > 0.5 ? 0.0 : 1.0 - smoothstep(0.0, 1.2, uLength - vS);
-  float band = max(atStart, atEnd);
+  float atStart = 1.0 - smoothstep(1.15, 1.2, vS);
+  float atEnd = uClosed > 0.5 ? 0.0 : 1.0 - smoothstep(1.15, 1.2, uLength - vS);
+  float band = max(atStart, atEnd) * (0.80 + 0.20 * smoothstep(0.2, 0.6, m.r));
+  vec3 lit = vec3(0.0);
   if (band > 0.0) {
     float sq = mod(floor(vSide * 6.0) + floor(vS / 0.6), 2.0);
-    c = mix(c, mix(vec3(0.08), vec3(0.88), sq), band);
-    rough = mix(rough, 0.45, band);
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    lit = shade(toLinear(mix(vec3(0.10), vec3(0.86), sq)), up, vWorld, shadowAt(vWorld, up), 0.6, 0.0, 0.0);
+    lit = finish(applyFog(lit, vWorld)).rgb;
   }
-
-  // The same relief as the lot around it, so the glare is continuous across
-  // the ribbon's edge; the shadow lookup keeps the true plane.
-  vec3 up = vec3(0.0, 1.0, 0.0);
-#if Q_DETAIL == 0
-  vec3 n = up;
-#else
-  vec3 n = lotNormal(p, px, lotHeight(p, px));
-#endif
-  float sh = shadowAt(vWorld, up);
-  // Contact darkening once, on the whole result (see GROUND_FS).
-  float ao = contactAO(p);
-  vec3 lit = shade(toLinear(c), n, vWorld, sh, rough, 0.0, 0.0) * ao;
-  frag = finish(applyFog(lit, vWorld));
+  frag = vec4(lit * band, keep * (1.0 - band));
 }`;
 
 const PROP_VS = `#version 300 es
@@ -1001,11 +965,7 @@ vec3 carbonShade(vec3 n, float sh, float paint) {
     c += albedo * ambientFor(n);
     vec3 r = reflect(-v, n);
     float fv = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
-#if Q_DETAIL == 0
-    c += skyGradient(r) * fv;
-#else
-    c += skyRadiance(r) * fv;
-#endif
+    c += skyRadianceLod(r, 1.5) * fv;
   }
   // Fibres: Kajiya-Kay along T for the sun, and the sky seen along the
   // fibre for the ambient sheen that makes the checker.
@@ -1018,6 +978,7 @@ vec3 carbonShade(vec3 n, float sh, float paint) {
   // so a tow running one way sees horizon and zenith and its neighbour the
   // other way sees one band of sky. That difference is the checker.
   vec3 skyT = skyGradient(reflect(-v, nb));
+  skyT = mix(vec3(dot(skyT, vec3(0.30, 0.59, 0.11))), skyT, 0.45);
   vec3 fib = fibreCol * kk * ndl * uSunCol * sh * 0.22 + skyT * (0.05 + 0.10 * sheen);
   // Where the weave is below a pixel, its average: half the tows face each way.
   vec3 avg = fibreCol * 0.06 * max(dot(n, uSun), 0.0) * uSunCol * sh + skyGradient(reflect(-v, n)) * 0.08;
@@ -1058,6 +1019,148 @@ void main() {
   frag = finish(applyFog(c, vWorld));
   frag.a = uAlpha;
 }`;
+
+// Everything that stands still: buildings, stands, walls, trunks, tents.
+//
+// Its own program rather than the car's: none of it is glossy, painted or
+// carbon, and what it needs instead is texture, which it has no UVs for. So
+// the detail is worked out from the world position by what the surface IS --
+// the vertex's kind (aMat.z), from render/sitebuild.js.
+//   0 plain   2 lit from within   3 bleacher rows   4 clad wall
+//   5 glass   6 roof              7 concrete        8 fabric
+const SCENE_FS = `#version 300 es
+precision highp float;
+in vec3 vColor;
+in vec3 vNormal;
+in vec3 vWorld;
+in vec3 vMat;
+uniform float uAlpha;
+${COMMON_FS}
+out vec4 frag;
+float line(float x, float w) { float f = fwidth(x); return (1.0 - smoothstep(w, w + f, abs(fract(x) - 0.5) )) * (1.0 - smoothstep(0.35, 0.9, f)); }
+void main() {
+  float nl = length(vNormal);
+  vec3 n = nl > 1e-6 ? vNormal / nl : vec3(0.0, 1.0, 0.0);
+  if (!gl_FrontFacing) n = -n;
+  int kind = int(vMat.z + 0.5);
+  vec3 base = vColor;
+  if (kind == 2) { frag = finish(applyFog(toLinear(base) * 3.4, vWorld)); frag.a = 1.0; return; }
+  // Along the wall, whichever way it faces.
+  vec2 h = abs(n.y) > 0.9 ? vec2(1.0, 0.0) : normalize(vec2(-n.z, n.x));
+  float along = dot(vWorld.xz, h), y = vWorld.y;
+  float grime = texture(uMacro, vec2(along, y) / 21.0 + vWorld.xz * 0.013).r;
+  float rough = 0.85;
+  if (kind == 3) {
+    // Bleachers: benches every 0.5 m of rise, each a lit seat over a dark
+    // gap. Beyond a pixel a row it settles to its mean.
+    float r = y / 0.5, f = fwidth(r), k = 1.0 - smoothstep(0.35, 0.9, f);
+    float seat = smoothstep(0.30, 0.42, fract(r)) * (1.0 - smoothstep(0.90, 0.99, fract(r)));
+    float gap = 1.0 - smoothstep(0.06, 0.22, fract(r));
+    vec3 bench = mix(vec3(0.42, 0.43, 0.44), base, seat);
+    bench *= 1.0 - 0.72 * gap;
+    vec3 mean = mix(vec3(0.33, 0.34, 0.35), base, 0.60) * 0.90;
+    base = mix(mean, bench, k);
+    base *= 0.80 + 0.40 * grime;
+  } else if (kind == 4) {
+    // Clad wall: panel joints, a rain-streaked top, dirt along the bottom.
+    base *= 1.0 - 0.20 * line(along / 2.4 + 0.5, 0.008) - 0.12 * line(y / 1.2 + 0.5, 0.012);
+    base *= 0.88 + 0.24 * grime;
+    base *= 0.96 + 0.05 * step(0.5, fract(along / 4.8));
+  } else if (kind == 5) {
+    // Glass: panes and mullions, dark inside, the sky in front.
+    float mull = max(line(along / 1.6 + 0.5, 0.03), 0.0);
+    base = mix(base, vec3(0.42, 0.43, 0.45), mull);
+    rough = mix(0.10, 0.6, mull);
+  } else if (kind == 6) {
+    base *= 0.82 + 0.36 * texture(uMacro, vWorld.xz / 17.0).r;
+  } else if (kind == 7) {
+    // Concrete: pour joints, runs, and rubber scuffs low on a track wall.
+    float j = line(along / 3.6 + 0.5, 0.006);
+    base *= (0.84 + 0.32 * grime) * (1.0 - 0.35 * j);
+    base *= 1.0 - 0.22 * smoothstep(0.55, 0.75, texture(uMacro, vec2(along / 34.0, y / 5.0)).r);
+  } else if (kind == 8) {
+    rough = 0.95;
+    base *= 0.94 + 0.10 * grime;
+  }
+  float sh = farShadowAt(vWorld, n);
+  vec3 c = shade(toLinear(base), n, vWorld, sh, rough, 0.0, 0.0);
+  // Cloth lets the sun through: a tent roof glows from inside.
+  if (kind == 8) c += toLinear(base) * uSunCol * max(-dot(n, uSun), 0.0) * 0.35 * sh;
+  frag = finish(applyFog(c, vWorld));
+  frag.a = uAlpha;
+}`;
+
+// Leaves: cards off the atlas (worldtex.js FOLIAGE_UV), lit as the round crown
+// they stand for rather than as flat cards -- the normals point out of the
+// crown -- with the sun coming through from behind and a little sway.
+const LEAF_VS = `#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec3 aColor;
+layout(location = 3) in vec3 aUV;    // u, v, sway (metres at full gust)
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform float uTime;
+out vec3 vColor;
+out vec3 vNormal;
+out vec3 vWorld;
+out vec2 vUV;
+void main() {
+  vec3 w = (uModel * vec4(aPos, 1.0)).xyz;
+  float ph = dot(w.xz, vec2(0.071, 0.053));
+  w.x += aUV.z * (sin(uTime * 1.3 + ph * 6.0) * 0.6 + sin(uTime * 3.1 + ph * 23.0 + w.y) * 0.4);
+  w.z += aUV.z * cos(uTime * 1.7 + ph * 9.0 + w.y * 0.7) * 0.5;
+  vWorld = w; vColor = aColor; vNormal = aNormal; vUV = aUV.xy;
+  gl_Position = uViewProj * vec4(w, 1.0);
+}`;
+
+const LEAF_FS = `#version 300 es
+precision highp float;
+in vec3 vColor;
+in vec3 vNormal;
+in vec3 vWorld;
+in vec2 vUV;
+uniform sampler2D uFoliage;
+${COMMON_FS}
+out vec4 frag;
+void main() {
+  vec4 t = texture(uFoliage, vUV);
+  // Averaging coverage down the mips thins a crown with distance; push it back.
+  vec2 w = fwidth(vUV) * 1024.0;
+  float lod = max(0.0, log2(max(max(w.x, w.y), 1e-3)));
+  float a = t.a * (1.0 + min(lod, 6.0) * 0.22);
+  // As wide as a pixel, for alpha to coverage; without MSAA it is a cut.
+  float cov = clamp((a - 0.42) / max(fwidth(a), 0.02) + 0.5, 0.0, 1.0);
+#if Q_MSAA == 0
+  if (cov < 0.5) discard;
+  cov = 1.0;
+#else
+  if (cov < 0.02) discard;
+#endif
+  vec3 n = normalize(vNormal);
+  vec3 v = normalize(uCam - vWorld);
+  float sh = farShadowAt(vWorld, n);
+  vec3 base = toLinear(vColor * (0.56 + 0.90 * t.r));
+  float wrap = max((dot(n, uSun) + 0.25) / 1.25, 0.0) * 0.80;
+  float through = pow(max(dot(-v, uSun), 0.0), 3.0) * 0.55 + 0.05;
+  vec3 c = base * (uSunCol * sh * (wrap + through * vec3(0.95, 1.0, 0.45)) + ambientFor(n) * (0.55 + 0.6 * t.r));
+  frag = finish(applyFog(c, vWorld));
+  frag.a = cov;
+}`;
+
+const DEPTH_LEAF_VS = `#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 3) in vec3 aUV;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+out vec2 vUV;
+void main() { vUV = aUV.xy; gl_Position = uViewProj * (uModel * vec4(aPos, 1.0)); }`;
+const DEPTH_LEAF_FS = `#version 300 es
+precision mediump float;
+in vec2 vUV;
+uniform sampler2D uFoliage;
+out vec4 frag;
+void main() { if (texture(uFoliage, vUV).a < 0.4) discard; frag = vec4(1.0); }`;
 
 // Depth-only programs for the shadow pass. Same attribute layout as the lit
 // programs, so the VAOs are shared.
@@ -1231,6 +1334,12 @@ export class Renderer {
     this.msaa = !!quality.msaa;
     this.quality = null;
     this.shadow = [];
+    /** Ground, cloud and leaf textures, baked here once (worldtex.js). */
+    this.world = new WorldTextures(gl, SUN);
+    this.sceneShadow = null;
+    this._sceneAt = null;
+    this.shadowMatScene = mat4();
+    this._planes = new Float32Array(20);
     this.setQuality(quality);
 
     this.quad = quadVao(gl);
@@ -1242,9 +1351,9 @@ export class Renderer {
     this.pole = this.makeInstanced(poleMesh(), 64);
 
     /** Scene exposure: linear radiance is scaled by this before the filmic
-     *  curve. 0.55: at 0.45 the sunlit lot sat at display 0.45 and the whole
-     *  frame read as overcast under a clear sky. */
-    this.exposure = 0.55;
+     *  curve. High enough that sunlit concrete is nearly white and the shade
+     *  is still readable: a clear afternoon, not an overcast one. */
+    this.exposure = 0.72;
 
     /**
      * A CAD model, once one is loaded. Held separately from the procedural
@@ -1705,6 +1814,7 @@ export class Renderer {
       color: attach(mesh.color, A_COLOR, 3),
     };
     if (mesh.uv) buffers.uv = attach(mesh.uv, A_UV, 2);
+    if (mesh.uv3) buffers.uv3 = attach(mesh.uv3, A_UV, 3);
     if (mesh.mat) buffers.mat = attach(mesh.mat, A_MAT, 3);
     if (mesh.index) {
       buffers.index = gl.createBuffer();
@@ -1713,7 +1823,33 @@ export class Renderer {
       this._idxVaos.add(vao);
     }
     gl.bindVertexArray(null);
-    return { vao, count: mesh.count, buffers };
+    return { vao, count: mesh.count, buffers, chunks: mesh.chunks ?? null };
+  }
+
+  /** Standing scenery: sorted into cells so a frame draws only those in view,
+   *  and marked to be drawn into the scenery's shadow map again. */
+  makeScenery(mesh, cell = 90) {
+    this._sceneAt = null;
+    return mesh && mesh.count ? this.makeMesh(chunked(mesh, cell)) : null;
+  }
+
+  /** Draw a chunked mesh, only the cells the current view can see. Cells that
+   *  follow one another in the buffer go out as one call. */
+  drawVisible(mesh, dy = 0) {
+    if (!mesh) return;
+    const gl = this.gl;
+    gl.bindVertexArray(mesh.vao);
+    if (!mesh.chunks) { this.drawArrays(gl.TRIANGLES, 0, mesh.count); return; }
+    let first = -1, count = 0;
+    const lo = this._lo ??= [0, 0, 0], hi = this._hi ??= [0, 0, 0];
+    for (const c of mesh.chunks) {
+      lo[0] = c.lo[0]; lo[1] = c.lo[1] + dy; lo[2] = c.lo[2]; hi[0] = c.hi[0]; hi[1] = c.hi[1] + dy; hi[2] = c.hi[2];
+      if (!boxVisible(this._planes, lo, hi)) continue;
+      if (first >= 0 && first + count === c.first) { count += c.count; continue; }
+      if (first >= 0) this.drawArrays(gl.TRIANGLES, first, count);
+      first = c.first; count = c.count;
+    }
+    if (first >= 0) this.drawArrays(gl.TRIANGLES, first, count);
   }
 
   /**
@@ -1870,10 +2006,11 @@ export class Renderer {
     const old = this.quality;
     this.quality = { ...q };
     if (!old || old.shadows !== q.shadows || old.detail !== q.detail || old.shadowSize !== q.shadowSize) {
-      const defs = `#define Q_SHADOWS ${q.shadows}\n#define Q_DETAIL ${q.detail}\n#define SHADOW_RES ${q.shadowSize}.0\n`;
+      const defs = `#define Q_SHADOWS ${q.shadows}\n#define Q_DETAIL ${q.detail}\n#define SHADOW_RES ${q.shadowSize}.0\n#define Q_MSAA ${this.msaa ? 1 : 0}\n`;
       const progs = {
         sky: [SKY_VS, SKY_FS], ground: [GROUND_VS, GROUND_FS], ribbon: [RIBBON_VS, RIBBON_FS],
         skid: [SKID_VS, SKID_FS], prop: [PROP_VS, PROP_FS], car: [CAR_VS, CAR_FS],
+        scene: [CAR_VS, SCENE_FS], leaf: [LEAF_VS, LEAF_FS], depthLeaf: [DEPTH_LEAF_VS, DEPTH_LEAF_FS],
         screen: [SCREEN_VS, SCREEN_FS], depthCar: [DEPTH_CAR_VS, DEPTH_FS], depthProp: [DEPTH_PROP_VS, DEPTH_FS],
       };
       const built = {};
@@ -1883,8 +2020,10 @@ export class Renderer {
       // Only once every program has compiled: a failure above leaves the
       // previous set drawing rather than half of each.
       for (const p of [this.progSky, this.progGround, this.progRibbon, this.progSkid, this.progProp,
-        this.progCar, this.progScreen, this.progDepthCar, this.progDepthProp, this.progSite]) if (p) gl.deleteProgram(p);
+        this.progCar, this.progScreen, this.progDepthCar, this.progDepthProp, this.progSite,
+        this.progScene, this.progLeaf, this.progDepthLeaf]) if (p) gl.deleteProgram(p);
       this.progSite = built.site;
+      this.progScene = built.scene; this.progLeaf = built.leaf; this.progDepthLeaf = built.depthLeaf;
       this.progSky = built.sky; this.progGround = built.ground; this.progRibbon = built.ribbon;
       this.progSkid = built.skid; this.progProp = built.prop; this.progCar = built.car;
       this.progScreen = built.screen; this.progDepthCar = built.depthCar; this.progDepthProp = built.depthProp;
@@ -1897,6 +2036,7 @@ export class Renderer {
         sky: this.progSky, ground: this.progGround, ribbon: this.progRibbon,
         prop: this.progProp, car: this.progCar, depthCar: this.progDepthCar, depthProp: this.progDepthProp,
         skid: this.progSkid, site: this.progSite,
+        scene: this.progScene, leaf: this.progLeaf, depthLeaf: this.progDepthLeaf,
       })) {
         const map = {};
         const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
@@ -1907,20 +2047,30 @@ export class Renderer {
         }
         this.u[name] = map;
       }
-      // The livery sampler must never sit on unit 0 or 1, where the shadow
-      // cascades (sampler2DShadow) are bound: two sampler types on one unit
-      // is INVALID_OPERATION on every car draw. Set once, here, not only in
-      // drawCar -- the ghost and other passes draw with this program first.
-      if (this.u.car.uLivery) {
-        gl.useProgram(this.progCar);
-        gl.uniform1i(this.u.car.uLivery, LIVERY_UNIT);
-        gl.useProgram(null);
+      // Every sampler has a unit of its own, set once here. None may sit on a
+      // unit another sampler TYPE uses (the shadow maps are sampler2DShadow):
+      // that is INVALID_OPERATION on the draw, whichever pass draws first.
+      const units = { uShadow0: 0, uShadow1: 1, uLivery: LIVERY_UNIT, uShadowScene: SCENE_SHADOW_UNIT, uClouds: CLOUD_UNIT,
+        uOrtho: SITE_ORTHO_UNIT, uClass: SITE_CLASS_UNIT, uAsphalt: ASPHALT_UNIT, uMacro: MACRO_UNIT, uGrassT: GRASS_UNIT, uFoliage: FOLIAGE_UNIT };
+      const byName = { sky: this.progSky, ground: this.progGround, ribbon: this.progRibbon, prop: this.progProp, car: this.progCar,
+        site: this.progSite, scene: this.progScene, leaf: this.progLeaf, depthLeaf: this.progDepthLeaf };
+      for (const [name, prog] of Object.entries(byName)) {
+        gl.useProgram(prog);
+        for (const [k, unit] of Object.entries(units)) if (this.u[name][k]) gl.uniform1i(this.u[name][k], unit);
       }
+      gl.useProgram(null);
     }
     if (!old || old.shadowSize !== q.shadowSize) {
       for (const sm of this.shadow) { gl.deleteTexture(sm.tex); gl.deleteFramebuffer(sm.fbo); }
       this.shadow = [this.makeShadowMap(q.shadowSize), this.makeShadowMap(q.shadowSize)];
     }
+    const sceneSize = q.shadows ? q.sceneShadow ?? 0 : 0;
+    if ((this.sceneShadow?.size ?? 0) !== sceneSize) {
+      if (this.sceneShadow) { gl.deleteTexture(this.sceneShadow.tex); gl.deleteFramebuffer(this.sceneShadow.fbo); }
+      this.sceneShadow = sceneSize ? this.makeShadowMap(sceneSize) : null;
+      this._sceneAt = null;
+    }
+    this.world.configure({ cloudSize: q.cloudSize ?? 1024, aniso: q.aniso ?? 4 });
   }
 
   /** Depth texture plus framebuffer for the sun's shadow map. */
@@ -1957,12 +2107,11 @@ export class Renderer {
     if (this.venue) this.deleteMesh(this.venue);
     if (this.env) this.deleteMesh(this.env);
     if (this.siteTerrain) this.deleteMesh(this.siteTerrain);
-    if (this.siteStands) this.deleteMesh(this.siteStands);
+    for (const k of ["siteStands", "siteLeaves", "siteVeil", "envLeaves"]) { if (this[k]) this.deleteMesh(this[k]); this[k] = null; }
     if (this.ribbon) { gl.deleteVertexArray(this.ribbon.vao); }
     this.venue = null;
     this.env = null;
     this.siteTerrain = null;
-    this.siteStands = null;
     this.siteHeight = null;
     this.ribbon = null;
 
@@ -1975,11 +2124,11 @@ export class Renderer {
       return;
     }
     if (track.kind === "venue") {
-      this.venue = this.makeMesh(buildVenueMesh(track));
+      this.venue = this.makeScenery(buildVenueMesh(track));
       this.gatePosts = [];
       this.poles = [];
       const b = bounds(track.rings.wallLine);
-      this.env = this.makeMesh(buildEnvironmentMesh(b, "venue"));
+      this.setEnv(buildEnvironmentMesh(b, "venue"));
       // Grass everywhere under the venue: the lot is a zero-size rectangle.
       this.lot = { cx: (b.minX + b.maxX) / 2, cz: -(b.minY + b.maxY) / 2, hx: 0, hz: 0 };
       return;
@@ -2052,8 +2201,17 @@ export class Renderer {
       cx: (b.minX + b.maxX) / 2, cz: -(b.minY + b.maxY) / 2,
       hx: (b.maxX - b.minX) / 2 + 110, hz: (b.maxY - b.minY) / 2 + 110,
     };
-    this.env = this.makeMesh(buildEnvironmentMesh(b, "course"));
     if (track.site) this.setSite(track);
+    else this.setEnv(buildEnvironmentMesh(b, "course", track));
+  }
+
+  /** The generic scenery: solids and their leaves. */
+  setEnv(m) {
+    if (this.env) this.deleteMesh(this.env);
+    if (this.envLeaves) this.deleteMesh(this.envLeaves);
+    this.env = this.makeScenery(m);
+    this.envStats = m.paddock ?? null;
+    this.envLeaves = this.makeScenery(m.leaves);
   }
 
   /**
@@ -2067,7 +2225,7 @@ export class Renderer {
     const { site, place } = track.site;
     const t0 = performance.now();
     const m = buildSiteMeshes(site, place, track, { lite: !!track.site.lite });
-    this.siteTerrain = this.makeMesh(m.terrain);
+    this.siteTerrain = this.makeMesh(chunked(m.terrain, 150));
     this.siteHeight = m.heightAtCourse;
     // What stands on the ground is built two frames later, off the load's
     // critical path (the ground and the course are already drawn).
@@ -2075,13 +2233,15 @@ export class Renderer {
     const later = () => {
       if (this._siteToken !== token || this.track !== track) return;
       const t1 = performance.now();
-      this.siteStands = this.makeMesh(m.buildStands());
+      const st = m.buildStands();
+      this.siteStands = this.makeScenery(st);
+      this.siteLeaves = this.makeScenery(st.leaves);
+      this.siteVeil = this.makeScenery(st.veil);
       this.siteStats = { ...m.stats, buildMs: this.siteStats?.buildMs, standsMs: Math.round(performance.now() - t1) };
     };
     if (this.deferSiteStands === false) later();
     else requestAnimationFrame(() => requestAnimationFrame(later));
-    if (this.env) this.deleteMesh(this.env);
-    this.env = this.makeMesh(buildEnvironmentMesh(m.bounds, "venue"));
+    this.setEnv(buildEnvironmentMesh(m.bounds, "site"));
     this.poles = [];
     this.lot = { cx: 0, cz: 0, hx: 0, hz: 0 };
     if (this._siteTexFor !== site) {
@@ -2278,12 +2438,12 @@ export class Renderer {
     // the nose tip behind and below it; the walkaround floors its radius at
     // 1.2 m. It was 0.06, and a 24-bit depth buffer's resolution goes as
     // the near plane, so halving it doubled the z-fighting between the
-    // ribbon, the cone plates and the venue's 2-4 mm layers at range. Far
-    // 1100 m clears the tree line on the far side of the endurance course
-    // with the sky quad behind it.
-    perspective(this.proj, fovRad, aspect, 0.12, 1100);
+    // ribbon, the cone plates and the venue's 2-4 mm layers at range. The
+    // far plane costs next to nothing by comparison: 4 km, past the haze.
+    perspective(this.proj, fovRad, aspect, 0.12, 4000);
     lookAlong(this.view, eye, forward, up);
     multiply(this.viewProj, this.proj, this.view);
+    frustumPlanes(this.viewProj, this._planes);
 
     // ---- wheel and cockpit transforms, used by both passes ----
     this.placeWheels(s);
@@ -2295,7 +2455,9 @@ export class Renderer {
     if (this.exp.pvs && s.hideDriver && this._cpu && !this._pvs) this.bakePvs();
 
     // ---- shadow pass ----
+    this.world.stepClouds();
     this.drawShadowMap(s, cam);
+    this.drawSceneShadow(cam);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -2309,41 +2471,27 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.shadow[1].tex);
 
-    // --- course ribbon, FIRST of the surfaces: it lies on top of the lot,
-    // so with its depth already written the early-Z test throws away every
-    // ground fragment under it before the (expensive) ground shader runs. ---
-    if (this.ribbon) {
-      gl.useProgram(this.progRibbon);
-      const ur = this.u.ribbon;
-      this.setCommon(ur, eye);
-      this.setContact(ur, cam);
-      gl.uniformMatrix4fv(ur.uViewProj, false, this.viewProj);
-      gl.uniform1f(ur.uLength, this.track.length);
-      gl.uniform1f(ur.uClosed, this.track.closed ? 1 : 0);
-      gl.bindVertexArray(this.ribbon.vao);
-      this.drawArrays(gl.TRIANGLE_STRIP, 0, this.ribbon.count);
-    }
+    const bind = (unit, tex) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); };
+    bind(SCENE_SHADOW_UNIT, this.sceneShadow?.tex ?? null);
+    bind(CLOUD_UNIT, this.world.clouds);
+    bind(ASPHALT_UNIT, this.world.asphalt);
+    bind(MACRO_UNIT, this.world.macro);
+    bind(GRASS_UNIT, this.world.grass);
+    bind(FOLIAGE_UNIT, this.world.foliage);
+    gl.activeTexture(gl.TEXTURE0);
 
-    // --- ground ---
-    gl.useProgram(this.progGround);
-    const ug = this.u.ground;
-    this.setCommon(ug, eye);
-    this.setContact(ug, cam);
-    gl.uniformMatrix4fv(ug.uViewProj, false, this.viewProj);
-    gl.uniform2f(ug.uCamXZ, eye[0], eye[2]);
-    // Out to where the fog is complete (3 km is 1 - exp(-(3000/520)^1.6),
-    // i.e. all of it); at 900 m the edge was 9 % unfogged and drew a line.
-    gl.uniform1f(ug.uExtent, 3000);
-    // The venue paves its own ground; sink the procedural lot below it.
-    gl.uniform1f(ug.uDrop, this.siteTerrain ? SITE_DROP_M : this.venue ? 0.35 : 0.0);
-    gl.uniform2f(ug.uLotCentre, this.lot.cx, this.lot.cz);
-    gl.uniform2f(ug.uLotHalf, this.lot.hx, this.lot.hz);
-    gl.bindVertexArray(this.groundQuad);
-    // The course ribbon lies 12 mm above this plane; push the plane back in
-    // depth so the two never fight at distance.
+    // --- the car and the standing scenery FIRST: they cover a good part of the
+    // frame, and with their depth down the ground shader never runs under
+    // them. ---
+    this.drawCar(s, eye);
+    this.drawScenery(eye);
+
+    // --- the real terrain, before the plane that carries on past its edge:
+    // that plane lies under all of it, and shading it first was paying for the
+    // ground twice. The course ribbon lies 12 mm above; both are pushed back
+    // in depth so they never fight it at distance. ---
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.0, 2.0);
-    this.drawArrays(gl.TRIANGLES, 0, 6);
     if (this.siteTerrain) {
       gl.useProgram(this.progSite);
       const us = this.u.site;
@@ -2355,38 +2503,40 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE0 + SITE_CLASS_UNIT);
       gl.bindTexture(gl.TEXTURE_2D, this.siteClass);
       gl.activeTexture(gl.TEXTURE0);
-      gl.uniform1i(us.uOrtho, SITE_ORTHO_UNIT);
-      gl.uniform1i(us.uClass, SITE_CLASS_UNIT);
-      gl.bindVertexArray(this.siteTerrain.vao);
-      this.drawArrays(gl.TRIANGLES, 0, this.siteTerrain.count);
+      this.drawVisible(this.siteTerrain);
     }
+    // --- ground ---
+    gl.useProgram(this.progGround);
+    const ug = this.u.ground;
+    this.setCommon(ug, eye);
+    this.setContact(ug, cam);
+    gl.uniformMatrix4fv(ug.uViewProj, false, this.viewProj);
+    gl.uniform2f(ug.uCamXZ, eye[0], eye[2]);
+    // Out to the far plane, where its edge is on the horizon.
+    gl.uniform1f(ug.uExtent, 3900);
+    // The venue paves its own ground; sink the procedural lot below it.
+    gl.uniform1f(ug.uDrop, this.siteTerrain ? SITE_DROP_M : this.venue ? 0.35 : 0.0);
+    gl.uniform2f(ug.uLotCentre, this.lot.cx, this.lot.cz);
+    gl.uniform2f(ug.uLotHalf, this.lot.hx, this.lot.hz);
+    gl.bindVertexArray(this.groundQuad);
+    this.drawArrays(gl.TRIANGLES, 0, 6);
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
-    // --- venue surfaces and the distant environment (matte, static) ---
-    if (this.venue || this.env) {
-      gl.useProgram(this.progCar);
-      const uc = this.u.car;
-      this.setCommon(uc, eye);
-      gl.uniformMatrix4fv(uc.uViewProj, false, this.viewProj);
-      gl.uniform4f(uc.uOverride, 0, 0, 0, 0);
-      gl.uniform1f(uc.uAlpha, 1);
-      gl.uniform3f(uc.uMaterial, 0.88, 0.0, 0.0);   // matte scenery
-      identity(this._a);
-      gl.uniformMatrix4fv(uc.uModel, false, this._a);
-      if (this.venue) {
-        gl.bindVertexArray(this.venue.vao);
-        this.drawArrays(gl.TRIANGLES, 0, this.venue.count);
-      }
-      if (this.env) {
-        gl.enable(gl.CULL_FACE);
-        gl.bindVertexArray(this.env.vao);
-        this.drawArrays(gl.TRIANGLES, 0, this.env.count);
-        gl.disable(gl.CULL_FACE);
-      }
-      if (this.siteStands) {
-        gl.bindVertexArray(this.siteStands.vao);
-        this.drawArrays(gl.TRIANGLES, 0, this.siteStands.count);
-      }
+    // --- the driven line, blended over the lit ground ---
+    if (this.ribbon) {
+      gl.useProgram(this.progRibbon);
+      const ur = this.u.ribbon;
+      this.setCommon(ur, eye);
+      gl.uniformMatrix4fv(ur.uViewProj, false, this.viewProj);
+      gl.uniform1f(ur.uLength, this.track.length);
+      gl.uniform1f(ur.uClosed, this.track.closed ? 1 : 0);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.SRC_ALPHA);
+      gl.depthMask(false);
+      gl.bindVertexArray(this.ribbon.vao);
+      this.drawArrays(gl.TRIANGLE_STRIP, 0, this.ribbon.count);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
     }
 
     // --- rubber on the surface: darkens the lit ribbon and lot ---
@@ -2402,8 +2552,6 @@ export class Renderer {
     this.drawInstanced(this.post);
     this.drawInstanced(this.pole);
     gl.disable(gl.CULL_FACE);
-
-    this.drawCar(s, eye);
 
     // --- sky, after every OPAQUE pass: its quad sits at z = 0.9999, so
     // wherever anything was drawn the depth test rejects it before the
@@ -2426,11 +2574,113 @@ export class Renderer {
     this.drawArrays(gl.TRIANGLES, 0, 6);
     gl.depthMask(true);
 
+    this.drawVeil(eye);
+
     // The ghost last, because it is translucent and has to blend over
     // whatever is behind it -- the sky included.
     this.drawGhost(s, eye);
 
     gl.bindVertexArray(null);
+  }
+
+  /** Buildings, stands, walls and trees, culled to the view. */
+  drawScenery(eye) {
+    const gl = this.gl;
+    // Off the edge of a real site the ground drops to SITE_DROP_M; the generic
+    // woods round it stand down there with it.
+    const drop = this.siteTerrain ? -SITE_DROP_M : 0;
+    const I = this._sceneI ??= mat4(), D = this._sceneD ??= mat4();
+    translation(D, 0, drop, 0);
+    if (this.venue || this.env || this.siteStands) {
+      gl.useProgram(this.progScene);
+      const u = this.u.scene;
+      this.setCommon(u, eye);
+      gl.uniformMatrix4fv(u.uViewProj, false, this.viewProj);
+      gl.uniform1f(u.uAlpha, 1);
+      gl.vertexAttrib3f(A_MAT, -1, 0, 0);
+      gl.uniformMatrix4fv(u.uModel, false, I);
+      this.drawVisible(this.siteStands);
+      this.drawVisible(this.venue);
+      gl.uniformMatrix4fv(u.uModel, false, D);
+      this.drawVisible(this.env, drop);
+    }
+    if (this.siteLeaves || this.envLeaves) {
+      gl.useProgram(this.progLeaf);
+      const u = this.u.leaf;
+      this.setCommon(u, eye);
+      gl.uniformMatrix4fv(u.uViewProj, false, this.viewProj);
+      // Soft leaf edges for free where there are samples to spread them over.
+      if (this.msaa) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      gl.uniformMatrix4fv(u.uModel, false, I);
+      this.drawVisible(this.siteLeaves);
+      gl.uniformMatrix4fv(u.uModel, false, D);
+      this.drawVisible(this.envLeaves, drop);
+      if (this.msaa) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    }
+  }
+
+  /** The catch fences' wire: far too fine to draw, so a grey veil. */
+  drawVeil(eye) {
+    if (!this.siteVeil) return;
+    const gl = this.gl;
+    gl.useProgram(this.progScene);
+    const u = this.u.scene;
+    this.setCommon(u, eye);
+    gl.uniformMatrix4fv(u.uViewProj, false, this.viewProj);
+    gl.uniformMatrix4fv(u.uModel, false, this._sceneI);
+    gl.uniform1f(u.uAlpha, 0.085);
+    gl.vertexAttrib3f(A_MAT, -1, 0, 0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    this.drawVisible(this.siteVeil);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
+  /**
+   * The scenery's shadows. None of it moves, so its map is drawn when the
+   * course loads and again only when the car has gone a good way: the frames
+   * between pay one lookup for the shade of every tree, wall and grandstand.
+   */
+  drawSceneShadow(cam) {
+    const sm = this.sceneShadow;
+    if (!sm?.ok || !(this.siteStands || this.env || this.venue)) { this._sceneTexel = 0; return; }
+    if (this._sceneAt && Math.hypot(cam.x - this._sceneAt[0], cam.y - this._sceneAt[1]) < SCENE_SHADOW_STEP) return;
+    this._sceneAt = [cam.x, cam.y];
+    const gl = this.gl, H = SCENE_SHADOW_HALF, texel = (2 * H) / sm.size;
+    this._sceneTexel = texel;
+    lookAlong(this.lightView, [0, 0, 0], [-SUN[0], -SUN[1], -SUN[2]], [0, 1, 0]);
+    const c = transformPoint(this.lightView, [cam.x, 0, -cam.y]);
+    const sx = Math.round(c[0] / texel) * texel, sy = Math.round(c[1] / texel) * texel;
+    ortho(this.lightProj, sx - H, sx + H, sy - H, sy + H, -c[2] - 420, -c[2] + 420);
+    const vp = multiply(this._sceneVP ??= mat4(), this.lightProj, this.lightView);
+    multiply(this.shadowMatScene, this.biasMat, vp);
+    const keep = this._planes;
+    this._planes = frustumPlanes(vp, this._shadowPlanes ??= new Float32Array(20));
+    gl.colorMask(false, false, false, false);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1.5, 3.0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sm.fbo);
+    gl.viewport(0, 0, sm.size, sm.size);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    const drop = this.siteTerrain ? -SITE_DROP_M : 0;
+    const I = identity(mat4()), D = translation(mat4(), 0, drop, 0);
+    for (const [prog, u, near, far] of [[this.progDepthCar, this.u.depthCar, [this.siteStands, this.venue], this.env],
+      [this.progDepthLeaf, this.u.depthLeaf, [this.siteLeaves], this.envLeaves]]) {
+      gl.useProgram(prog);
+      gl.activeTexture(gl.TEXTURE0 + FOLIAGE_UNIT);
+      gl.bindTexture(gl.TEXTURE_2D, this.world.foliage);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniformMatrix4fv(u.uViewProj, false, vp);
+      gl.uniformMatrix4fv(u.uModel, false, I);
+      for (const m of near) this.drawVisible(m);
+      gl.uniformMatrix4fv(u.uModel, false, D);
+      this.drawVisible(far, drop);
+    }
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.colorMask(true, true, true, true);
+    this._planes = keep;
   }
 
   /** Uniforms every lit program shares. */
@@ -2447,9 +2697,10 @@ export class Renderer {
     // compiler pruned it from has no location, and a null location is a
     // no-op by spec, not an error.
     gl.uniform1f(u.uTime, this.time);
+    if (u.uTileMean) gl.uniform4fv(u.uTileMean, this.world.tileMean);
     gl.uniform2f(u.uInvRes, 1 / this.canvas.width, 1 / this.canvas.height);
-    gl.uniform1i(u.uShadow0, 0);
-    gl.uniform1i(u.uShadow1, 1);
+    gl.uniformMatrix4fv(u.uShadowMatScene, false, this.shadowMatScene);
+    gl.uniform1f(u.uSceneTexel, this._sceneTexel ?? 0);
     gl.uniformMatrix4fv(u.uShadowMat0, false, this.shadowMat[0]);
     gl.uniformMatrix4fv(u.uShadowMat1, false, this.shadowMat[1]);
     gl.uniform2f(u.uShadowTexel, this.shadowTexel[0], this.shadowTexel[1]);

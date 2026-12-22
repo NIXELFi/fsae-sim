@@ -1,8 +1,9 @@
 // Graphics presets.
 //
-// The frame is fragment-bound: 44 draw calls and ~155k triangles, and the
-// cost goes with the number of pixels shaded (measured 2026-09-21, Intel UHD
-// 770 vs Quadro P2000, 1080p). So every lever here is a per-pixel one:
+// The frame is fragment-bound: the cost goes with the number of pixels shaded
+// and the textures each one reads, hardly at all with triangles (measured
+// 2026-09-21, Intel UHD 770 vs Quadro P2000, 1080p). So nearly every lever
+// here is a per-pixel one:
 //
 //   scale     render resolution against the window, and the cap on the
 //             display's pixel ratio. The biggest lever by far: at 75% the
@@ -12,29 +13,37 @@
 //   shadows   0 none (the contact darkening under the car stays), 1 two
 //             cascades at 1024 with the hardware 2x2 compare only, 2 two
 //             cascades at 2048 with four rotated taps on top.
-//   detail    0 cut-down surfaces: no metre-scale relief on the lot (six
-//             noise lookups a pixel), two octaves of wear instead of four,
-//             no 16 mm aggregate octave, a sky gradient without clouds in
-//             reflections. 1 everything.
+//   detail    1 lays a second, coarser octave over the lot's asphalt and its
+//             wear, so the tiles never show at range; 0 leaves it out.
+//   sceneShadow  one static map of the shadows of buildings, trees and tents,
+//             redrawn only when the car has moved 110 m; 0 for none.
+//   cloudSize the baked cloud map (render/worldtex.js), made once, a tile a
+//             frame, so a bigger one costs memory and not frame rate.
+//   aniso     filtering on the ground tiles. Cheap on a real GPU, dear on a
+//             weak one: Low goes without.
 //
-// High is what the renderer always drew. Medium keeps native resolution and
-// the shadows, and gives up MSAA and the surface detail; Low also drops the
-// shadows and renders at 75%. Uncapped fps at 1080p, cockpit, autocross:
+// Low also leaves the drifting cloud shade off the ground and the clouds out
+// of every reflection but the paint's, and draws the generic lot in place of
+// the real site.
 //
-//               High   Medium   Low
-//   UHD 770       60      101   171
-//   P2000        350      633  1124
+// GPU ms a frame at 1080p on an Apple GPU, 2026-12-22, against the
+// world as it was before the baked textures (both measured interleaved, so
+// compare the pairs and not the absolute numbers with another machine's):
 //
-// Surface detail turned out to cost more than the shadows: at native res,
-// no MSAA, detail 0 took the UHD 770 from 77 to 101 fps. With MSAA kept on,
-// Medium measured 76 there, and it was dropped for that reason.
+//                       High          Medium        Low      (before -> after)
+//   autocross cockpit   2.80 -> 2.67  2.47 -> 2.01  1.53 -> 1.35
+//   endurance chase     4.08 -> 4.31  2.55 -> 2.22  1.45 -> 1.30
+//   MIS chase           4.30 -> 3.46  2.79 -> 1.84  1.77 -> 1.45
+//
+// Not yet measured on Intel integrated graphics with this world. The old
+// one ran the cockpit at 60 / 101 / 171 fps on a UHD 770.
 
 export const PRESETS = {
   // hdCar: the full-resolution team car (data/car-hd.glb) with carbon and
   // real metals, culled to what the driver can see from the seat.
-  high:   { label: "High",   scale: 1.0,  maxDpr: 2, msaa: true,  shadows: 2, shadowSize: 2048, detail: 1, hdCar: true },
-  medium: { label: "Medium", scale: 1.0,  maxDpr: 1, msaa: false, shadows: 1, shadowSize: 1024, detail: 0 },
-  low:    { label: "Low",    scale: 0.75, maxDpr: 1, msaa: false, shadows: 0, shadowSize: 1024, detail: 0 },
+  high:   { label: "High",   scale: 1.0,  maxDpr: 2, msaa: true,  shadows: 2, shadowSize: 2048, detail: 1, hdCar: true, sceneShadow: 2048, cloudSize: 2048, aniso: 8 },
+  medium: { label: "Medium", scale: 1.0,  maxDpr: 1, msaa: false, shadows: 1, shadowSize: 1024, detail: 0, sceneShadow: 2048, cloudSize: 1024, aniso: 4 },
+  low:    { label: "Low",    scale: 0.75, maxDpr: 1, msaa: false, shadows: 0, shadowSize: 1024, detail: 0, sceneShadow: 0, cloudSize: 1024, aniso: 1 },
 };
 export const PRESET_ORDER = ["auto", "high", "medium", "low"];
 

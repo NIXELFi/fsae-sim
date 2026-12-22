@@ -24,6 +24,8 @@
 
 import { sceneryKit } from "./envmesh.js";
 import { buildStructures } from "./sitebuild.js";
+import { buildPaddock } from "./paddock.js";
+import { Foliage, farTree, tuft } from "./foliage.js";
 
 const TERRAIN_STEP_M = 4;
 /** Trees nearer the course than this are modelled one by one (lidar tops);
@@ -214,7 +216,8 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
       return heightAt(x, y, dist[j * gw + i]);
     };
     const pos = [], nor = [], col = [], mats = [];
-    const NOMAT = [-1, 0, 0];
+    const leaves = new Foliage(), veil = { p: [], n: [], c: [] };
+    const NOMAT = [-1, 0, 0], CONCRETE_MAT = [-1, 0, 7];
     const P = (x, y, h) => { const [cx, cy] = place.toCourse(x, y); return [cx, h, -cy]; };
     const push = (a, b, c, na, colr, mat = NOMAT) => {
       for (const v of [a, b, c]) { pos.push(v[0], v[1], v[2]); nor.push(na[0], na[1], na[2]); col.push(colr[0], colr[1], colr[2]); mats.push(mat[0], mat[1], mat[2]); }
@@ -224,7 +227,7 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
       const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.hypot(x, y, z) || 1;
       return [x / l, y / l, z / l];
     };
-    const quad = (a, b, c, d, colr) => { const nn = faceN(a, b, c); push(a, b, c, nn, colr); push(a, c, d, nn, colr); };
+    const quad = (a, b, c, d, colr, mat) => { const nn = faceN(a, b, c); push(a, b, c, nn, colr, mat); push(a, c, d, nn, colr, mat); };
     const orthoCol = (i, j) => { const q = (Math.min(chh - 1, j) * cw + Math.min(cw - 1, i)) * 4; return [site.colour[q] / 255, site.colour[q + 1] / 255, site.colour[q + 2] / 255]; };
     // Canopy corner heights: mean of the tree cells around a corner, 0 where none.
     const cornerH = (i, j) => {
@@ -239,12 +242,21 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
     };
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    // "Canopy" as tall as the suites, or high up against a structure, is the
+    // tower's own roof misread by the class raster: nothing grows there.
+    const onRoof = (i, j, h) => {
+      if (h <= 12) return false;
+      if (h > 27) return true;
+      for (let q = 0; q < 9; q++) if (cells[(j + (q / 3 | 0) - 1) * cw + i + q % 3 - 1]?.kind === 2) return true;
+      return false;
+    };
     for (let j = 0; j < chh; j++) {
       for (let i = 0; i < cw; i++) {
         const c = cells[j * cw + i];
         if (lite || !c.kind || c.h < 0.8) continue;
         const x0 = i * S, x1 = x0 + S, y0 = -j * S, y1 = y0 - S;
         if (c.kind === 2) continue;   // buildings come from their traced outlines (sitebuild.js)
+        if (c.kind === 1 && onRoof(i, j, c.h)) continue;
         if (c.kind === 1 && distAt(x0 + S / 2, y0 - S / 2) < TREE_MODEL_M) continue;
         const g = gAt(x0 + S / 2, y0 - S / 2);
         const oc = orthoCol(i, j);
@@ -262,8 +274,13 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
             quad(P(ax, ay, top), P(ax, ay, nTop), P(bx, by, nTop), P(bx, by, top), wall);
           }
         } else {
-          const h00 = g + cornerH(i, j), h10 = g + cornerH(i + 1, j), h01 = g + cornerH(i, j + 1), h11 = g + cornerH(i + 1, j + 1);
-          const v = 0.85 + 0.3 * rnd();
+          const h00 = g + cornerH(i, j) * 0.6, h10 = g + cornerH(i + 1, j) * 0.6, h01 = g + cornerH(i, j + 1) * 0.6, h11 = g + cornerH(i + 1, j + 1) * 0.6;
+          // The surface is the wood's floor and gloom; the trees stand in it.
+          const v = 0.42 + 0.14 * rnd();
+          if ((i * 7 + j * 13) % 5 === 0 || cornerH(i, j) === 0 && rnd() < 0.35) {
+            const [tx, ty] = place.toCourse(x0 + rnd() * S, y0 - rnd() * S);
+            farTree(leaves, tx, g - 0.3, -ty, Math.max(4, c.h) * (0.95 + 0.25 * rnd()), rnd, oc);
+          }
           const leaf = [oc[0] * v, oc[1] * v * 1.04, oc[2] * v];
           quad(P(x0, y0, h00), P(x0, y1, h01), P(x1, y1, h11), P(x1, y0, h10), leaf);
         }
@@ -275,16 +292,16 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
     let nPosts = 0;
     // A box along site segment a->b: half thickness t, from height z0 to z1
     // (relative to the ground under each end).
-    const bar = (ax, ay, bx, by, t, z0, z1, colr, ext = 0) => {
+    const bar = (ax, ay, bx, by, t, z0, z1, colr, ext = 0, mat = NOMAT) => {
       const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
       ax -= ux * ext; ay -= uy * ext; bx += ux * ext; by += uy * ext;
       const nx = -uy * t, ny = ux * t;
       const ga = gAt(ax, ay), gb = gAt(bx, by);
       const A0 = P(ax + nx, ay + ny, ga + z0), A1 = P(ax - nx, ay - ny, ga + z0), B0 = P(bx + nx, by + ny, gb + z0), B1 = P(bx - nx, by - ny, gb + z0);
       const A0t = P(ax + nx, ay + ny, ga + z1), A1t = P(ax - nx, ay - ny, ga + z1), B0t = P(bx + nx, by + ny, gb + z1), B1t = P(bx - nx, by - ny, gb + z1);
-      quad(A0t, B0t, B1t, A1t, colr);                                    // top
+      quad(A0t, B0t, B1t, A1t, colr, mat);                                    // top
       const side = [colr[0] * 0.92, colr[1] * 0.92, colr[2] * 0.92];
-      quad(A0, B0, B0t, A0t, side); quad(B1, A1, A1t, B1t, side);         // faces
+      quad(A0, B0, B0t, A0t, side, mat); quad(B1, A1, A1t, B1t, side, mat);         // faces
       quad(A1, A0, A0t, A1t, side); quad(B0, B1, B1t, B0t, side);         // ends
     };
     for (const w of site.meta.walls?.lines ?? []) {
@@ -292,10 +309,16 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
       let carry = 0;
       for (let e = 1; e < pts.length; e++) {
         const [ax, ay] = pts[e - 1], [bx, by] = pts[e];
-        bar(ax, ay, bx, by, WALL_T / 2, -0.2, WALL_H, WALL, WALL_T / 2);
+        bar(ax, ay, bx, by, WALL_T / 2, -0.2, WALL_H, WALL, WALL_T / 2, CONCRETE_MAT);
         if (!fence) continue;
         const L = Math.hypot(bx - ax, by - ay);
         bar(ax, ay, bx, by, 0.04, fence - 0.08, fence, POST, 0.04);
+        {
+          // The wire itself, drawn as a veil (renderer drawVeil).
+          const ga = gAt(ax, ay), gb = gAt(bx, by);
+          const q = [P(ax, ay, ga + WALL_H), P(bx, by, gb + WALL_H), P(bx, by, gb + fence), P(ax, ay, ga + fence)], nn = faceN(q[0], q[1], q[2]);
+          for (const k of [0, 1, 2, 0, 2, 3]) { veil.p.push(...q[k]); veil.n.push(...nn); veil.c.push(0.62, 0.64, 0.66); }
+        }
         // The fence's horizontal cables.
         for (const f of [0.38, 0.7]) { const z = WALL_H + (fence - WALL_H) * f; bar(ax, ay, bx, by, 0.015, z - 0.03, z, POST, 0.02); }
         for (let d = 3 - carry; d < L; d += 3) {
@@ -319,20 +342,57 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
     const tb = new Builder(), rand = rng(4242);
     let nTrees = 0;
     for (const [x, y, h] of lite ? [] : site.meta.trees?.xyh ?? []) {
-      if (distAt(x, y) >= TREE_MODEL_M || h < 3) continue;
-      const start = tb.p.length;
+      if (distAt(x, y) >= TREE_MODEL_M || h < 3 || onRoof(Math.floor(x / S), Math.floor(-y / S), h)) continue;
       const [cx, cy] = place.toCourse(x, y);
-      // A canopy top in dense woods is a crown of ~6-9 m; the envmesh trees are
-      // shaped for a height, so the lidar height is what is passed.
-      tree(tb, cx, -cy, h, rand, 0.25);
-      const g = gAt(x, y);
-      for (let q = start + 1; q < tb.p.length; q += 3) tb.p[q] += g;
+      // A canopy top in dense woods is a crown of ~6-9 m; the trees are shaped
+      // for a height, so the lidar height is what is passed.
+      tree(tb, cx, -cy, h, rand, 0.22, gAt(x, y));
       nTrees++;
     }
     for (let q = 0; q < tb.p.length; q++) { pos.push(tb.p[q]); nor.push(tb.n[q]); col.push(tb.c[q]); mats.push(q % 3 === 0 ? -1 : 0); }
 
+    // ---- the event itself: paddock, workers, start (render/paddock.js) --------
+    if (!lite) {
+      const open = (x, y, r) => {
+        const [px, py] = place.toSite(x, y);
+        for (let a = -r; a <= r; a += Math.max(1, r / 3)) for (let c = -r; c <= r; c += Math.max(1, r / 3)) {
+          const X = px + a, Y = py + c;
+          if (X < 30 || -Y < 30 || X > SW - 30 || -Y > SH - 30) return false;
+          const k = site.klass[Math.floor(-Y / site.res) * site.W + Math.floor(X / site.res)];
+          if (k !== 80) return false;
+        }
+        return !wallNear(px, py, r + 1);
+      };
+      const segs = (site.meta.walls?.lines ?? []).flatMap((w) => w.p.slice(1).map((b, k) => [w.p[k], b]));
+      const wallNear = (x, y, r) => segs.some(([a, b]) => {
+        const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+        return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) < r;
+      });
+      const pd = buildPaddock(track, open, (x, y) => gAt(...place.toSite(x, y)), rng(2026));
+      for (const [src, dst] of [[pd.p, pos], [pd.n, nor], [pd.c, col], [pd.m, mats]]) for (let q = 0; q < src.length; q++) dst.push(src[q]);
+      stats.paddock = pd.stats;
+    }
+
+    // ---- long grass where the mowers do not reach: along the edge of the
+    // pavement and under the walls near the course ----
+    let nTufts = 0;
+    const klassAt = (x, y) => site.klass[Math.min(site.H - 1, Math.max(0, Math.floor(-y / site.res))) * site.W + Math.min(site.W - 1, Math.max(0, Math.floor(x / site.res)))];
+    if (!lite) for (let j = 0; j < site.H - 2; j += 1) for (let i = 0; i < site.W - 2; i += 1) {
+      if (site.klass[j * site.W + i] >= 40) continue;
+      const x = (i + rand()) * site.res, y = -(j + rand()) * site.res, d = distAt(x, y);
+      if (d < 9 || d > 130) continue;
+      const edge = klassAt(x + 2, y) >= 60 || klassAt(x - 2, y) >= 60 || klassAt(x, y + 2) >= 60 || klassAt(x, y - 2) >= 60;
+      if (rand() > (edge ? 0.55 : 0.035) || nTufts >= 14000) continue;
+      const [cx, cy] = place.toCourse(x, y);
+      tuft(leaves, cx, gAt(x, y), -cy, (edge ? 0.22 : 0.16) + rand() * 0.24, rand);
+      nTufts++;
+    }
+
+    for (const k of ["p", "n", "c", "uv"]) { const src = tb.leaves[k], dst = leaves[k]; for (let q = 0; q < src.length; q++) dst.push(src[q]); }
     const stands = { position: new Float32Array(pos), normal: new Float32Array(nor), color: new Float32Array(col), mat: new Float32Array(mats), count: pos.length / 3 };
-    Object.assign(stats, { standTris: pos.length / 9, trees: nTrees, posts: nPosts, ...structStats });
+    stands.leaves = leaves.mesh();
+    stands.veil = { position: new Float32Array(veil.p), normal: new Float32Array(veil.n), color: new Float32Array(veil.c), count: veil.p.length / 3 };
+    Object.assign(stats, { leafTris: leaves.count / 3, tufts: nTufts, standTris: pos.length / 9, trees: nTrees, posts: nPosts, ...structStats });
     return stands;
 
   };

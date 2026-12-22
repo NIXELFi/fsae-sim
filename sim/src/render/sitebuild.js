@@ -8,13 +8,19 @@
 // program reads: null for plain matte scenery, EMISSIVE for the pylon's LEDs.
 
 export const EMISSIVE = [0.5, 0.0, 2.0];
+/** What a surface is, for the scenery program's detail (renderer SCENE_FS). */
+const K = (z) => [-1, 0, z];
+const BLEACHER = K(3), CLAD = K(4), PANE = K(5), ROOFING = K(6), CONC = K(7);
 
 const CONCRETE = [0.56, 0.56, 0.54];
 const CLADDING = [[0.62, 0.62, 0.60], [0.55, 0.56, 0.58], [0.66, 0.63, 0.58], [0.50, 0.52, 0.55]];
 const GLASS = [0.07, 0.09, 0.12];
 const ROOF_UNIT = [0.60, 0.61, 0.62];
-const SEATS = [[0.26, 0.40, 0.66], [0.30, 0.46, 0.74], [0.42, 0.45, 0.52], [0.28, 0.43, 0.70]];
+const SEATS = [[0.20, 0.31, 0.52], [0.22, 0.34, 0.56], [0.36, 0.38, 0.43], [0.20, 0.32, 0.54]];
 const RISER = [0.66, 0.66, 0.64];
+const SUITE = [0.70, 0.70, 0.69];
+/** The walkway behind each row of benches. */
+const TREAD = [0.50, 0.51, 0.52];
 const PYLON_BODY = [0.12, 0.12, 0.13];
 const LED_PANEL = [0.025, 0.025, 0.03];
 const LED_AMBER = [1.0, 0.72, 0.18];
@@ -45,16 +51,22 @@ export function buildStructures(meta, putAbs, groundAt, rand) {
     G = g;
     const clad = CLADDING[Math.floor(rand() * CLADDING.length)];
     let below = -0.3;
+    // A wall that carries straight on from the tier under or over it is the
+    // suites' tower; seating steps back at every row.
+    const onEdge = (tier2, x, y) => tier2?.p.some((q) => q.some((a, k) => segDist(x, y, a, q[(k + 1) % q.length]) < 0.7));
     bld.tiers.forEach((tier, ti) => {
       const top = tier.z, last = ti === bld.tiers.length - 1;
-      const tread = stand ? SEATS[ti % SEATS.length] : last ? bld.roof : clad;
+      const tread = stand ? last ? SUITE : TREAD : last ? bld.roof : clad;
       for (const raw of tier.p) {
         const poly = ccw(raw);
         // Walls from the tier below up to this one.
         for (let e = 0; e < poly.length; e++) {
           const [ax, ay] = poly[e], [bx, by] = poly[(e + 1) % poly.length];
-          const wallCol = stand ? RISER : clad;
-          quad([ax, ay, below], [bx, by, below], [bx, by, top], [ax, ay, top], wallCol);
+          // A grandstand's low tiers are its seating; a tall one is the suites.
+          const mx = (ax + bx) / 2, my = (ay + by) / 2;
+          const rows = stand && !(top > 9 && (onEdge(bld.tiers[ti - 1], mx, my) || onEdge(bld.tiers[ti + 1], mx, my)));
+          const wallCol = rows ? SEATS[(ti + (e >> 3)) % SEATS.length] : stand ? SUITE : clad;
+          quad([ax, ay, below], [bx, by, below], [bx, by, top], [ax, ay, top], wallCol, rows ? BLEACHER : CLAD);
           // Windows: a glass band per 3.6 m storey on buildings, the suites'
           // glass on a grandstand's top tier.
           const L = Math.hypot(bx - ax, by - ay);
@@ -62,16 +74,16 @@ export function buildStructures(meta, putAbs, groundAt, rand) {
           const ux = (bx - ax) / L, uy = (by - ay) / L, nx = uy * 0.03, ny = -ux * 0.03;   // outward (poly is CCW)
           const m0 = Math.min(0.6, L * 0.1);
           const a0 = [ax + ux * m0 + nx, ay + uy * m0 + ny], b0 = [bx - ux * m0 + nx, by - uy * m0 + ny];
-          if (!stand && top - below >= 3) {
+          if (top - below >= 3) {
             for (let f = Math.max(0, below) + 1.0; f + 1.2 <= top - 0.4; f += 3.6) {
-              quad([a0[0], a0[1], f], [b0[0], b0[1], f], [b0[0], b0[1], f + 1.2], [a0[0], a0[1], f + 1.2], GLASS);
+              quad([a0[0], a0[1], f], [b0[0], b0[1], f], [b0[0], b0[1], f + 1.2], [a0[0], a0[1], f + 1.2], GLASS, PANE);
             }
-          } else if (stand && last && top - below > 1.2) {
-            quad([a0[0], a0[1], below + 0.3], [b0[0], b0[1], below + 0.3], [b0[0], b0[1], top - 0.3], [a0[0], a0[1], top - 0.3], GLASS);
+          } else if (stand && !rows && ti % 2 && top - below > 1.2) {
+            quad([a0[0], a0[1], below + 0.3], [b0[0], b0[1], below + 0.3], [b0[0], b0[1], top - 0.3], [a0[0], a0[1], top - 0.3], GLASS, PANE);
           }
         }
         // The tread / roof on top.
-        for (const [i, j, k] of triangulate(poly)) put([...poly[i], top], [...poly[j], top], [...poly[k], top], tread, null);
+        for (const [i, j, k] of triangulate(poly)) put([...poly[i], top], [...poly[j], top], [...poly[k], top], tread, stand && !last ? CONC : ROOFING);
         // A grandstand's aisles: concrete stairs across each tread every ~28 m
         // along its longest edges.
         if (stand) {
@@ -198,6 +210,11 @@ function lightPole(x, y, h, ang, quad) {
   const c = Math.cos(ang), s = Math.sin(ang);
   box(x, y, h - 0.3, 2.6, 0.18, 0.18, ang, POLE, quad);
   for (const o of [-1.1, 1.1]) box(x + c * o, y + s * o, h - 0.55, 0.7, 0.45, 0.28, ang, LAMP, quad);
+}
+
+function segDist(x, y, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y);
 }
 
 // ---- geometry helpers -------------------------------------------------------
