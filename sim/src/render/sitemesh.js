@@ -331,9 +331,12 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
     }
 
     // ---- buildings, grandstands, the scoring pylon, light poles --------------
-    const putAbs = (a, b, c, colr, mat) => {
-      const A = P(a[0], a[1], a[2]), B = P(b[0], b[1], b[2]), C = P(c[0], c[1], c[2]);
-      push(A, B, C, faceN(A, B, C), colr, mat ?? NOMAT);
+    // `mat` is one triple or three; `nrm`, where given, three site-frame normals.
+    const turn = (n) => { const o = P(0, 0, 0), q = P(n[0], n[1], n[2]); return [q[0] - o[0], q[1] - o[1], q[2] - o[2]]; };
+    const putAbs = (a, b, c, colr, mat, nrm) => {
+      const V = [P(a[0], a[1], a[2]), P(b[0], b[1], b[2]), P(c[0], c[1], c[2])], fn = nrm ? null : faceN(...V);
+      const many = Array.isArray(mat?.[0]);
+      V.forEach((v, i) => { pos.push(...v); nor.push(...(nrm ? turn(nrm[i]) : fn)); col.push(colr[0], colr[1], colr[2]); mats.push(...(many ? mat[i] : mat ?? NOMAT)); });
     };
     const structStats = lite ? {} : buildStructures(site.meta, putAbs, (x, y) => gAt(x, y), rnd);
 

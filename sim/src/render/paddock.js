@@ -9,12 +9,12 @@
 // Course coordinates in (x, y); emitted in GL (x, height, -y), with the
 // scenery program's surface kinds in `mat`.
 
+import { person } from "./people.js";
+
 const PLAIN = [-1, 0, 0], CLAD = [-1, 0, 4], PANE = [-1, 0, 5], CLOTH = [-1, 0, 8];
 const CLEAR_M = 12;
 const TENTS = [[0.55, 0.13, 0.22], [0.86, 0.66, 0.20], [0.88, 0.88, 0.86], [0.15, 0.16, 0.18], [0.17, 0.29, 0.58], [0.72, 0.14, 0.13], [0.16, 0.42, 0.27], [0.88, 0.88, 0.86]];
 const SHIRTS = [[0.55, 0.13, 0.22], [0.20, 0.22, 0.26], [0.75, 0.75, 0.74], [0.18, 0.30, 0.55], [0.80, 0.60, 0.20], [0.30, 0.32, 0.30]];
-const TROUSERS = [[0.18, 0.20, 0.26], [0.42, 0.38, 0.30], [0.12, 0.12, 0.13]];
-const SKIN = [[0.78, 0.58, 0.46], [0.58, 0.41, 0.31], [0.40, 0.28, 0.21], [0.84, 0.66, 0.55]];
 const HIVIS = [0.93, 0.48, 0.10], METAL = [0.62, 0.63, 0.65], TYRE = [0.10, 0.10, 0.11], WHITE = [0.86, 0.86, 0.85];
 
 class Out {
@@ -45,9 +45,10 @@ class Out {
     }
   }
   /** Smooth-shaded skin over rows of points; `row(i, k)` gives a local point. */
-  skin(rows, seg, row, col) {
+  skin(rows, seg, row, col, matOf = null) {
+    const L = [];
     const pt = [], C = [];
-    for (let i = 0; i < rows; i++) { const r = []; for (let k = 0; k < seg; k++) r.push(this.P(...row(i, (k / seg) * 6.2832))); pt.push(r); C.push([0, 1, 2].map((q) => r.reduce((t, p) => t + p[q], 0) / seg)); }
+    for (let i = 0; i < rows; i++) { const r = []; for (let k = 0; k < seg; k++) { const q = row(i, (k / seg) * 6.2832); L.push(q); r.push(this.P(...q)); } pt.push(r); C.push([0, 1, 2].map((q) => r.reduce((t, p) => t + p[q], 0) / seg)); }
     // Out from the row's middle, leaned by how the rows step.
     const nor = pt.map((r, i) => r.map((p, k) => {
       const A = pt[Math.max(0, i - 1)][k], B = pt[Math.min(rows - 1, i + 1)][k], D = r[(k + 1) % seg], E = r[(k + seg - 1) % seg];
@@ -56,7 +57,7 @@ class Out {
       const l = Math.hypot(...n) || 1, s = n[0] * (p[0] - C[i][0]) + n[1] * (p[1] - C[i][1]) + n[2] * (p[2] - C[i][2]) < 0 ? -1 : 1;
       return n.map((q) => (q * s) / l);
     }));
-    const put = (i, k) => { this.p.push(...pt[i][k]); this.n.push(...nor[i][k]); this.c.push(...col); this.m.push(...PLAIN); };
+    const put = (i, k) => { this.p.push(...pt[i][k]); this.n.push(...nor[i][k]); this.c.push(...(typeof col === "function" ? col(i, (k / seg) * 6.2832) : col)); this.m.push(...(matOf ? matOf(L[i * seg + k]) : PLAIN)); };
     for (let i = 0; i + 1 < rows; i++) for (let k = 0; k < seg; k++) {
       const j = (k + 1) % seg, w = [[i, k], [i, j], [i + 1, j], [i, k], [i + 1, j], [i + 1, k]];
       // The scenery shader lights a back face from behind, so wind outward.
@@ -93,41 +94,12 @@ class Out {
   }
 }
 
-/** A person, lofted: shoes, legs, a trunk with shoulders, bent arms, a head. */
-function person(o, x, y, a, rand, { shirt, flag = null } = {}) {
-  const pick = (l) => l[Math.floor(rand() * l.length)];
-  const h = 0.94 + rand() * 0.12, tr = pick(TROUSERS), sk = pick(SKIN), sh = shirt ?? pick(SHIRTS), dark = [0.10, 0.10, 0.11];
-  const Z = (r) => r.map(([u, v, w, ru, rv]) => [u, v, w * h, ru, rv]);
-  o.at(x, y, a);
-  const lean = (rand() - 0.5) * 0.06, stance = 0.02 + rand() * 0.05;
-  for (const s of [-1, 1]) {
-    const st = s * stance, f = s * (rand() - 0.3) * 0.10;
-    o.loft(Z([[f + 0.05, s * 0.11 + st, 0, 0.13, 0.05], [f + 0.04, s * 0.11 + st, 0.07, 0.11, 0.048], [f, s * 0.11 + st, 0.11, 0.05, 0.045]]), dark, 6);
-    o.loft(Z([[f, s * 0.11 + st, 0.09, 0.058, 0.055], [f + 0.02, s * 0.105 + st * 0.5, 0.48, 0.066, 0.062], [0, s * 0.09, 0.90, 0.10, 0.088]]), tr, 7);
-  }
-  o.loft(Z([[0, 0, 0.86, 0.105, 0.155], [0, 0, 1.02, 0.098, 0.140], [lean, 0, 1.26, 0.120, 0.178], [lean, 0, 1.40, 0.100, 0.190], [lean, 0, 1.46, 0.060, 0.085]]), sh, 9);
-  const L = lean;
-  const arm = (s, el, ha) => {
-    const S = [L, s * 0.195, 1.40];
-    o.limb([S[0], S[1], S[2] * h], [el[0], el[1], el[2] * h], 0.056, 0.046, sh);
-    o.limb([el[0], el[1], el[2] * h], [ha[0], ha[1], ha[2] * h], 0.040, 0.034, sk);
-  };
-  const pose = rand();
-  for (const s of [-1, 1]) {
-    if (flag && s < 0) arm(s, [0.14, -0.33, 1.16], [0.36, -0.43, 1.14]);
-    else if (pose < 0.35) arm(s, [0.06, s * 0.27, 1.12], [0.22, -s * 0.02, 1.14 + s * 0.03]);        // arms folded
-    else if (pose < 0.55) arm(s, [-0.08, s * 0.37, 1.13], [0.02, s * 0.19, 0.97]);                    // hands on hips
-    else arm(s, [-0.02, s * 0.26, 1.12], [0.08, s * 0.25, 0.86]);
-  }
-  o.loft(Z([[L, 0, 1.44, 0.050, 0.050], [L, 0, 1.52, 0.050, 0.050]]), sk, 6);
-  o.loft(Z([[L + 0.01, 0, 1.50, 0.045, 0.040], [L + 0.015, 0, 1.55, 0.085, 0.066], [L + 0.01, 0, 1.63, 0.100, 0.078], [L, 0, 1.70, 0.092, 0.074]]), sk, 8);
-  const cap = rand() < 0.55, hat = cap ? pick(SHIRTS) : pick([[0.10, 0.08, 0.07], [0.24, 0.16, 0.10], [0.36, 0.27, 0.17]]);
-  o.loft(Z([[L - 0.012, 0, 1.645, 0.104, 0.084], [L - 0.012, 0, 1.70, 0.100, 0.082], [L - 0.012, 0, 1.745, 0.066, 0.055], [L - 0.012, 0, 1.76, 0.01, 0.01]]), hat, 8);
-  if (cap) o.quad(o.P(L + 0.07, -0.065, 1.665 * h), o.P(L + 0.185, -0.045, 1.65 * h), o.P(L + 0.185, 0.045, 1.65 * h), o.P(L + 0.07, 0.065, 1.665 * h), hat);
-  if (flag) {
-    o.tube(0.36, -0.43, 0.62 * h, 0.012, 0.012, 1.25, METAL, 5);
-    o.cloth([0.36, -0.43, 1.42 * h], [0.36, -0.43, 1.84 * h], [0.86, -0.62, 1.34 * h], [0.88, -0.60, 1.76 * h], 5, flag);
-  }
+/** A course worker: hi-vis over a shirt, the flag on its staff in one hand. */
+function worker(o, x, y, a, rand, flag) {
+  const { S } = person(o, x, y, a, rand, { pose: "flag", vest: HIVIS, shirt: [0.16, 0.18, 0.24] });
+  const u = 0.43 * S, v = -0.46 * S;
+  o.tube(u, v, 0.70, 0.012, 0.012, 1.35, [0.82, 0.80, 0.74], 6);
+  o.cloth([u, v, 1.54], [u, v, 2.02], [u + 0.62, v - 0.22, 1.47], [u + 0.64, v - 0.20, 1.95], 7, flag);
 }
 
 /** A formula car on its stands: enough of one to read as such from the course. */
@@ -158,7 +130,12 @@ function tent(o, x, y, a, col, rand) {
   }
   // A folding table, a toolbox, sometimes a set of slicks.
   if (rand() < 0.8) { o.box(-1.1, 0.75, 0.70, 0.8, 1.35, 0.74, [0.80, 0.80, 0.78]); for (const u of [-1.0, 0.7]) o.box(u, 0.8, 0, u + 0.04, 1.3, 0.70, METAL); }
-  if (rand() < 0.7) o.box(-1.3, -1.25, 0, -0.55, -0.75, 0.95, rand() < 0.5 ? [0.66, 0.11, 0.10] : [0.13, 0.14, 0.16]);
+  if (rand() < 0.7) {
+    const tc = rand() < 0.5 ? [0.60, 0.09, 0.08] : [0.13, 0.14, 0.16];
+    o.box(-1.3, -1.25, 0.12, -0.55, -0.75, 0.95, tc); o.box(-1.32, -1.27, 0.95, -0.53, -0.73, 0.99, TYRE);
+    for (let k = 0; k < 5; k++) o.box(-1.26, -0.75, 0.17 + k * 0.155, -0.59, -0.725, 0.29 + k * 0.155, [tc[0] * 0.8, tc[1] * 0.8, tc[2] * 0.8]);
+    for (const q of [-1.22, -0.66]) for (const v of [-1.2, -0.85]) o.tube(q, v, 0, 0.05, 0.05, 0.12, TYRE, 6);
+  }
   if (rand() < 0.5) for (let k = 0; k < 4; k++) o.tube(1.05, -1.05, k * 0.20, 0.225, 0.225, 0.185, TYRE, 10);
 }
 
@@ -170,26 +147,57 @@ function trailer(o, x, y, a, col, rand) {
   o.quad(o.P(L / 2, -w, 0.42), o.P(L / 2 + 0.7, 0, 0.42), o.P(L / 2 + 0.7, 0, h - 0.1), o.P(L / 2, -w, h), col, CLAD);
   o.quad(o.P(L / 2 + 0.7, 0, 0.42), o.P(L / 2, w, 0.42), o.P(L / 2, w, h), o.P(L / 2 + 0.7, 0, h - 0.1), col, CLAD);
   o.box(L / 2, -0.06, 0.40, L / 2 + 1.7, 0.06, 0.50, TYRE);
+  o.box(-L / 2 - 0.02, -w - 0.03, h, L / 2 + 0.02, w + 0.03, h + 0.05, METAL);
+  for (const u of [-L / 4, L / 4]) o.box(u - 0.2, -0.2, h + 0.05, u + 0.2, 0.2, h + 0.17, WHITE);
+  for (const v of [-w - 0.02, w - 0.03]) for (const u of [-L / 2 - 0.02, L / 2 - 0.05]) o.box(u, v, 0.42, u + 0.07, v + 0.05, h, METAL);
+  // The ramp door, down on half of them.
+  if (rand() < 0.5) { o.quad(o.P(-L / 2 - 0.03, -w + 0.1, 0.44), o.P(-L / 2 - 0.03, w - 0.1, 0.44), o.P(-L / 2 - 2.0, w - 0.1, 0.03), o.P(-L / 2 - 2.0, -w + 0.1, 0.03), [0.42, 0.42, 0.42]); o.quad(o.P(-L / 2 - 0.05, w - 0.12, 0.5), o.P(-L / 2 - 0.05, -w + 0.12, 0.5), o.P(-L / 2 - 0.05, -w + 0.12, h - 0.15), o.P(-L / 2 - 0.05, w - 0.12, h - 0.15), [0.05, 0.05, 0.06]); }
   const str = TENTS[Math.floor(rand() * TENTS.length)];
   for (const s of [-1, 1]) {
-    const v = s * (w + 0.012);
+    const v = s * (w + 0.045);
     o.quad(o.P(-L / 2, v, 0.86), o.P(L / 2, v, 0.86), o.P(L / 2, v, 1.16), o.P(-L / 2, v, 1.16), str);
+    o.box(-1.36, s > 0 ? w : -w - 0.10, 0.70, 0.26, s > 0 ? w + 0.10 : -w, 0.76, METAL);
+    o.box(L / 2 - 1.5, s > 0 ? w : -w - 0.05, 0.55, L / 2 - 0.75, s > 0 ? w + 0.05 : -w, 2.25, WHITE);
     for (const u of [-0.95, -0.15]) { o.tube(u, s > 0 ? w - 0.16 : -w - 0.03, 0.34, 0.34, 0.34, 0.19, TYRE, 12, true); o.tube(u, s > 0 ? w + 0.02 : -w - 0.045, 0.34, 0.17, 0.17, 0.03, METAL, 8, true); }
   }
 }
 
+/** A slab cut to a side profile: [u, w] round it, half width per point. */
+function extrude(o, prof, col, mat = PLAIN) {
+  const n = prof.length, L = prof.map(([u, w, v]) => o.P(u, v, w)), R = prof.map(([u, w, v]) => o.P(u, -v, w));
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; o.quad(R[i], R[j], L[j], L[i], col, mat); }
+  const cu = prof.reduce((q, p) => q + p[0], 0) / n, cw = prof.reduce((q, p) => q + p[1], 0) / n, cv = prof.reduce((q, p) => q + p[2], 0) / n;
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; o.tri(o.P(cu, cv, cw), L[i], L[j], col, mat); o.tri(o.P(cu, -cv, cw), R[j], R[i], col, mat); }
+}
+
+/** A crew-cab pickup: body, cab with a rake to it, glass, arches, lamps. */
 function truck(o, x, y, a, rand) {
-  const col = [[0.80, 0.80, 0.80], [0.12, 0.13, 0.15], [0.46, 0.10, 0.11], [0.20, 0.27, 0.40], [0.42, 0.43, 0.45]][Math.floor(rand() * 5)];
-  const w = 0.98;
+  const col = [[0.78, 0.78, 0.78], [0.10, 0.11, 0.13], [0.42, 0.08, 0.09], [0.16, 0.22, 0.34], [0.38, 0.39, 0.41]][Math.floor(rand() * 5)];
+  const W = 0.99, G = [0.06, 0.075, 0.09], BLK = [0.07, 0.07, 0.08], CHR = [0.66, 0.67, 0.69];
   o.at(x, y, a);
-  o.box(-2.85, -w, 0.48, 2.85, w, 0.98, col, PLAIN, 0.02);
-  o.box(1.15, -w + 0.03, 0.98, 2.80, w - 0.03, 1.16, col, PLAIN, 0.06);           // bonnet
-  o.box(-0.95, -w + 0.04, 0.98, 1.35, w - 0.04, 1.80, [0.07, 0.09, 0.11], PANE, 0.17);   // glass
-  o.box(-0.76, -w + 0.21, 1.79, 1.17, w - 0.21, 1.84, col);
-  for (const s of [-1, 1]) o.box(-2.85, s > 0 ? w - 0.07 : -w, 0.98, -0.95, s > 0 ? w : -w + 0.07, 1.28, col);
-  o.box(-2.85, -w, 0.98, -2.78, w, 1.28, col);
-  for (const u of [-1.80, 1.85]) for (const s of [-1, 1]) { o.tube(u, s > 0 ? w - 0.22 : -w - 0.02, 0.39, 0.39, 0.39, 0.24, TYRE, 14, true); o.tube(u, s > 0 ? w + 0.02 : -w - 0.03, 0.39, 0.23, 0.23, 0.02, METAL, 10, true); }
-  o.box(2.85, -0.72, 0.62, 2.88, 0.72, 0.92, [0.16, 0.16, 0.17]);
+  const box = (...q) => o.box(...q);
+  // Lower body between the arches, sills dark.
+  extrude(o, [[2.86, 0.62, W - 0.10], [2.90, 0.95, W - 0.08], [2.72, 1.14, W - 0.06], [1.28, 1.20, W], [-0.98, 1.20, W], [-0.98, 0.95, W], [-0.98, 0.52, W], [1.25, 0.52, W], [1.40, 0.86, W], [1.72, 0.99, W], [2.12, 0.93, W], [2.36, 0.62, W - 0.02]], col);
+  extrude(o, [[-0.98, 1.24, W], [-2.90, 1.24, W], [-2.92, 0.62, W], [-2.42, 0.62, W], [-2.20, 0.92, W], [-1.85, 1.00, W], [-1.50, 0.88, W], [-1.32, 0.52, W], [-0.98, 0.52, W]], col);
+  box(-2.80, -W + 0.09, 1.243, -1.05, W - 0.09, 1.25, BLK);
+  // The cab: glass all round, then roof and pillars proud of it.
+  extrude(o, [[1.30, 1.18, W - 0.05], [0.52, 1.86, W - 0.22], [-0.72, 1.88, W - 0.22], [-1.00, 1.22, W - 0.05]], G, PANE);
+  extrude(o, [[0.60, 1.84, W - 0.185], [0.46, 1.93, W - 0.27], [-0.66, 1.94, W - 0.27], [-0.78, 1.85, W - 0.185]], col);
+  for (const s of [-1, 1]) {
+    o.limb([1.31, s * (W - 0.045), 1.18], [0.55, s * (W - 0.205), 1.87], 0.035, 0.032, col, 5);
+    o.limb([0.12, s * (W - 0.03), 1.18], [0.10, s * (W - 0.195), 1.88], 0.045, 0.04, BLK, 5);
+    o.limb([-1.0, s * (W - 0.045), 1.20], [-0.74, s * (W - 0.205), 1.87], 0.055, 0.05, col, 5);
+    box(0.98, s > 0 ? W + 0.02 : -W - 0.20, 1.20, 1.10, s > 0 ? W + 0.20 : -W - 0.02, 1.38, BLK);
+    for (const u of [0.55, -0.42]) box(u, s > 0 ? W : -W - 0.03, 1.05, u + 0.16, s > 0 ? W + 0.03 : -W, 1.09, CHR);
+    for (const u of [-1.85, 1.75]) {
+      o.tube(u, s > 0 ? W - 0.25 : -W + 0.01, 0.40, 0.40, 0.40, 0.24, TYRE, 18, true);
+      o.tube(u, s > 0 ? W - 0.02 : -W + 0.0, 0.40, 0.25, 0.25, 0.02, METAL, 12, true);
+      o.tube(u, s > 0 ? W + 0.0 : -W - 0.03, 0.40, 0.08, 0.06, 0.03, BLK, 8, true);
+    }
+    box(2.80, s > 0 ? 0.56 : -0.88, 0.84, 2.91, s > 0 ? 0.88 : -0.56, 1.02, [0.90, 0.90, 0.86]);
+    box(-2.95, s > 0 ? 0.80 : -0.97, 0.86, -2.90, s > 0 ? 0.97 : -0.80, 1.18, [0.55, 0.06, 0.05]);
+  }
+  box(2.84, -0.54, 0.72, 2.93, 0.54, 1.03, BLK); box(2.82, -0.93, 0.48, 3.00, 0.93, 0.66, CHR); box(-3.02, -0.93, 0.50, -2.88, 0.93, 0.68, CHR);
 }
 
 function feather(o, x, y, a, col) {
@@ -245,7 +253,7 @@ export function buildPaddock(track, open, ground, rand) {
       claim(x, y, 6);
       const face = h - side * Math.PI / 2;
       tent(o, x, y, face, TENTS[0], rand); tent(o, x + Math.cos(h) * 3.2, y + Math.sin(h) * 3.2, face, TENTS[1], rand); stats.tents += 2;
-      for (let k = 0; k < 6; k++) { person(o, x + Math.cos(h) * (k * 1.3 - 2.5) + Math.cos(face) * (1.9 + rand()), y + Math.sin(h) * (k * 1.3 - 2.5) + Math.sin(face) * (1.9 + rand()), face + (rand() - 0.5), rand, k < 2 ? { shirt: HIVIS } : {}); stats.people++; }
+      for (let k = 0; k < 6; k++) { person(o, x + Math.cos(h) * (k * 1.3 - 2.5) + Math.cos(face) * (1.9 + rand()), y + Math.sin(h) * (k * 1.3 - 2.5) + Math.sin(face) * (1.9 + rand()), face + (rand() - 0.5), rand, k < 2 ? { vest: HIVIS } : { shirt: pick(SHIRTS) }); stats.people++; }
       for (let k = 0; k < 4; k++) { const d = 7 + k * 4.5; if (near(x + Math.cos(h) * d, y + Math.sin(h) * d) > CLEAR_M) feather(o, x + Math.cos(h) * d, y + Math.sin(h) * d, h, TENTS[k % 2]); }
       break;
     }
@@ -258,7 +266,7 @@ export function buildPaddock(track, open, ground, rand) {
         if (!free(x, y, 1.2)) continue;
         claim(x, y, 4);
         const face = Math.atan2(cy - y, cx - x);
-        person(o, x, y, face, rand, { shirt: HIVIS, flag: rand() < 0.5 ? [0.88, 0.74, 0.10] : [0.80, 0.12, 0.10] });
+        worker(o, x, y, face, rand, rand() < 0.5 ? [0.88, 0.74, 0.10] : [0.80, 0.12, 0.10]);
         for (const v of [-1, 1]) barrier(o, x + Math.cos(face) * 1.2 - Math.sin(face) * v, y + Math.sin(face) * 1.2 + Math.cos(face) * v, face + Math.PI / 2, v < 0 ? [0.88, 0.40, 0.10] : WHITE);
         o.at(x - Math.cos(face) * 0.6, y - Math.sin(face) * 0.6, face); o.tube(0, 0.5, 0, 0.09, 0.09, 0.5, [0.78, 0.10, 0.09], 8);
         for (let k = 0; k < 4; k++) o.tube(0, -0.7, k * 0.09, 0.145, 0.03, 0.42, [0.90, 0.33, 0.07], 10);
@@ -287,12 +295,18 @@ export function buildPaddock(track, open, ground, rand) {
       if (!free(bx, by, 5.5)) continue;
       const col = pick(TENTS);
       tent(o, bx + c * 2.6, by + s * 2.6, a, col, rand); stats.tents++;
-      if (rand() < 0.6) parkedCar(o, bx + c * 2.7, by + s * 2.7, a, pick(TENTS));
+      if (rand() < 0.6) {
+        parkedCar(o, bx + c * 2.7, by + s * 2.7, a, pick(TENTS));
+        // Someone always has their head in it.
+        for (const [du, dv, pose] of [[-0.6, 1.05, "kneel"], [0.5, -1.0, "lean"]]) if (rand() < 0.7) {
+          person(o, bx + c * (2.7 + du) - s * dv, by + s * (2.7 + du) + c * dv, a - Math.sign(dv) * Math.PI / 2, rand, { pose, shirt: col }); stats.people++;
+        }
+      }
       if (rand() < 0.45) { tent(o, bx + c * 5.7, by + s * 5.7, a, col, rand); stats.tents++; }
       if (rand() < 0.75) { trailer(o, bx - c * 2.9, by - s * 2.9, a + Math.PI, rand() < 0.7 ? WHITE : [0.20, 0.21, 0.23], rand); stats.trailers++; }
       else truck(o, bx - c * 2.4, by - s * 2.4, a + Math.PI, rand);
       if (rand() < 0.35) feather(o, bx + c * 4.4 - s * 2.2, by + s * 4.4 + c * 2.2, a + 1.57, col);
-      for (let q = Math.floor(rand() * 4); q > 0; q--) { person(o, bx + c * (1.4 + rand() * 4.4) - s * (rand() - 0.5) * 4, by + s * (1.4 + rand() * 4.4) + c * (rand() - 0.5) * 4, rand() * 6.28, rand, { shirt: rand() < 0.7 ? col : undefined }); stats.people++; }
+      for (let q = Math.floor(rand() * 4); q > 0; q--) { person(o, bx + c * (1.4 + rand() * 4.4) - s * (rand() - 0.5) * 4, by + s * (1.4 + rand() * 4.4) + c * (rand() - 0.5) * 4, rand() * 6.28, rand, { shirt: rand() < 0.7 ? col : pick(SHIRTS) }); stats.people++; }
       placed++;
     }
     if (placed) spots.pits ??= [x, y, a];

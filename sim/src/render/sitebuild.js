@@ -7,20 +7,16 @@
 // the vertex into the course frame). `mat` is the per-vertex material the car
 // program reads: null for plain matte scenery, EMISSIVE for the pylon's LEDs.
 
+import { buildStands, buildSuites } from "./stands.js";
+
 export const EMISSIVE = [0.5, 0.0, 2.0];
 /** What a surface is, for the scenery program's detail (renderer SCENE_FS). */
 const K = (z) => [-1, 0, z];
-const BLEACHER = K(3), CLAD = K(4), PANE = K(5), ROOFING = K(6), CONC = K(7);
+const CLAD = K(4), ROOFING = K(6), CONC = K(7);
 
-const CONCRETE = [0.56, 0.56, 0.54];
 const CLADDING = [[0.62, 0.62, 0.60], [0.55, 0.56, 0.58], [0.66, 0.63, 0.58], [0.50, 0.52, 0.55]];
-const GLASS = [0.07, 0.09, 0.12];
+const TRIM = [0.72, 0.72, 0.71];
 const ROOF_UNIT = [0.60, 0.61, 0.62];
-const SEATS = [[0.20, 0.31, 0.52], [0.22, 0.34, 0.56], [0.36, 0.38, 0.43], [0.20, 0.32, 0.54]];
-const RISER = [0.66, 0.66, 0.64];
-const SUITE = [0.70, 0.70, 0.69];
-/** The walkway behind each row of benches. */
-const TREAD = [0.50, 0.51, 0.52];
 const PYLON_BODY = [0.12, 0.12, 0.13];
 const LED_PANEL = [0.025, 0.025, 0.03];
 const LED_AMBER = [1.0, 0.72, 0.18];
@@ -43,75 +39,72 @@ export function buildStructures(meta, putAbs, groundAt, rand) {
   const quad = (a, b, c, d, col, mat = null) => { put(a, b, c, col, mat); put(a, c, d, col, mat); };
   const stats = { buildings: 0, stands: 0, tris: 0 };
 
+  // Absolute heights, per-corner material and normals, for the parts that
+  // carry coordinates the shader draws from (rows of seats, windows).
+  const quadA = (a, b, c, d, col, mat = null, nrm = null) => {
+    let m = Array.isArray(mat?.[0]) ? mat : null;
+    // Wound to face the way its normals say: the shader turns a back face over.
+    if (nrm) {
+      const u = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], v = [d[0] - b[0], d[1] - b[1], d[2] - b[2]], q = nrm[0];
+      if ((u[1] * v[2] - u[2] * v[1]) * q[0] + (u[2] * v[0] - u[0] * v[2]) * q[1] + (u[0] * v[1] - u[1] * v[0]) * q[2] < 0) {
+        [b, d] = [d, b]; nrm = [nrm[0], nrm[3], nrm[2], nrm[1]]; if (m) m = [m[0], m[3], m[2], m[1]];
+      }
+    }
+    putAbs(a, b, c, col, m ? [m[0], m[1], m[2]] : mat, nrm && [nrm[0], nrm[1], nrm[2]]);
+    putAbs(a, c, d, col, m ? [m[0], m[2], m[3]] : mat, nrm && [nrm[0], nrm[2], nrm[3]]);
+  };
+  // A wall whose windows are the shader's: `x` counts bays along it, `y`
+  // storeys up it. Panes laid 30 mm off the wall as geometry flickered past
+  // 250 m, where that is less than a step of the depth buffer.
+  const wall = (a, b, z0, z1, col, style, base, storey) => {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.05) return;
+    const n = L < 2.4 ? 0 : Math.max(1, Math.round(L / (style === 10 ? 1.8 : 3.4))), k = n ? style : 0;
+    const M = (u, z) => (k ? [u, (z - base) / storey, k] : style ? CLAD : CONC);
+    quadA([a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1], col, [M(0, z0), M(n, z0), M(n, z1), M(0, z1)]);
+  };
+
   for (const bld of meta.buildings?.list ?? []) {
-    const stand = bld.kind === "stand";
-    // Seat the whole building at the lowest ground under its footprint.
+    if (bld.kind === "stand") continue;   // render/stands.js
     let g = Infinity;
     for (const poly of bld.tiers[0].p) for (const [x, y] of poly) g = Math.min(g, groundAt(x, y));
     G = g;
     const clad = CLADDING[Math.floor(rand() * CLADDING.length)];
-    let below = -0.3;
-    // A wall that carries straight on from the tier under or over it is the
-    // suites' tower; seating steps back at every row.
-    const onEdge = (tier2, x, y) => tier2?.p.some((q) => q.some((a, k) => segDist(x, y, a, q[(k + 1) % q.length]) < 0.7));
+    const main = bld.tiers[0].p.reduce((a, q) => (Math.abs(area(q)) > Math.abs(area(a)) ? q : a));
+    const ang = squareAngle(ccw(main));
+    const slim = bld.tiers.length > 5 && Math.abs(area(main)) < 60;   // a mast or a sign, not a building
+    let below = -0.6;
     bld.tiers.forEach((tier, ti) => {
-      const top = tier.z, last = ti === bld.tiers.length - 1;
-      const tread = stand ? last ? SUITE : TREAD : last ? bld.roof : clad;
+      const top = tier.z, next = bld.tiers[ti + 1];
       for (const raw of tier.p) {
-        const poly = ccw(raw);
-        // Walls from the tier below up to this one.
-        for (let e = 0; e < poly.length; e++) {
-          const [ax, ay] = poly[e], [bx, by] = poly[(e + 1) % poly.length];
-          // A grandstand's low tiers are its seating; a tall one is the suites.
-          const mx = (ax + bx) / 2, my = (ay + by) / 2;
-          const rows = stand && !(top > 9 && (onEdge(bld.tiers[ti - 1], mx, my) || onEdge(bld.tiers[ti + 1], mx, my)));
-          const wallCol = rows ? SEATS[(ti + (e >> 3)) % SEATS.length] : stand ? SUITE : clad;
-          quad([ax, ay, below], [bx, by, below], [bx, by, top], [ax, ay, top], wallCol, rows ? BLEACHER : CLAD);
-          // Windows: a glass band per 3.6 m storey on buildings, the suites'
-          // glass on a grandstand's top tier.
-          const L = Math.hypot(bx - ax, by - ay);
-          if (L < 3) continue;
-          const ux = (bx - ax) / L, uy = (by - ay) / L, nx = uy * 0.03, ny = -ux * 0.03;   // outward (poly is CCW)
-          const m0 = Math.min(0.6, L * 0.1);
-          const a0 = [ax + ux * m0 + nx, ay + uy * m0 + ny], b0 = [bx - ux * m0 + nx, by - uy * m0 + ny];
-          if (top - below >= 3) {
-            for (let f = Math.max(0, below) + 1.0; f + 1.2 <= top - 0.4; f += 3.6) {
-              quad([a0[0], a0[1], f], [b0[0], b0[1], f], [b0[0], b0[1], f + 1.2], [a0[0], a0[1], f + 1.2], GLASS, PANE);
-            }
-          } else if (stand && !rows && ti % 2 && top - below > 1.2) {
-            quad([a0[0], a0[1], below + 0.3], [b0[0], b0[1], below + 0.3], [b0[0], b0[1], top - 0.3], [a0[0], a0[1], top - 0.3], GLASS, PANE);
-          }
-        }
-        // The tread / roof on top.
-        for (const [i, j, k] of triangulate(poly)) put([...poly[i], top], [...poly[j], top], [...poly[k], top], tread, stand && !last ? CONC : ROOFING);
-        // A grandstand's aisles: concrete stairs across each tread every ~28 m
-        // along its longest edges.
-        if (stand) {
-          for (let e = 0; e < poly.length; e++) {
-            const [ax, ay] = poly[e], [bx, by] = poly[(e + 1) % poly.length];
-            const L = Math.hypot(bx - ax, by - ay);
-            if (L < 20) continue;
-            const ux = (bx - ax) / L, uy = (by - ay) / L, ix = -uy * 2.2, iy = ux * 2.2;   // 2.2 m in from the edge
-            for (let d = 14; d < L - 4; d += 28) {
-              const px = ax + ux * d, py = ay + uy * d;
-              quad([px - ux * 0.7, py - uy * 0.7, top + 0.02], [px + ux * 0.7, py + uy * 0.7, top + 0.02],
-                [px + ux * 0.7 + ix, py + uy * 0.7 + iy, top + 0.02], [px - ux * 0.7 + ix, py - uy * 0.7 + iy, top + 0.02], RISER);
-            }
-          }
-        }
-        if (!stand && last) {
-          parapet(poly, top, clad, quad);
-          const A = Math.abs(area(poly));
-          for (let u = 0; u < Math.min(4, Math.floor(A / 120)); u++) {
-            const p = pointIn(poly, rand);
-            if (p) box(p[0], p[1], top, 1 + rand() * 1.5, 1 + rand() * 1.5, 0.9 + rand() * 0.8, rand() * Math.PI, ROOF_UNIT, quad);
-          }
+        const A = Math.abs(area(raw));
+        if (ti && A < 14 && !slim) continue;                          // lidar crumbs
+        const poly = tidy(ccw(raw), ang, ti > 0);
+        for (let e = 0; e < poly.length; e++) wall(poly[e], poly[(e + 1) % poly.length], G + below, G + top, clad, slim ? 4 : 9, G, 3);
+        for (const [i, j, k] of triangulate(poly)) put([...poly[i], top], [...poly[j], top], [...poly[k], top], bld.roof, ROOFING);
+        // Is most of this roof left open by the tier above?
+        const cover = next ? next.p.reduce((q, r) => { const [cx, cy] = centre(r); return q + (inPoly(poly, cx, cy) ? Math.abs(area(r)) : 0); }, 0) : 0;
+        if (cover > A * 0.8 || slim) continue;
+        parapet(poly, top, TRIM, quad);
+        if (cover) continue;
+        for (let u = 0; u < Math.min(5, Math.floor(A / 110)); u++) {
+          const p = pointIn(poly, rand);
+          if (p) box(p[0], p[1], top, 1 + rand() * 1.8, 1 + rand() * 1.4, 0.9 + rand() * 0.8, ang, ROOF_UNIT, quad);
         }
       }
       below = top;
     });
-    if (stand) stats.stands++; else stats.buildings++;
+    stats.buildings++;
   }
+
+  G = 0;
+  stats.stands = buildStands(quadA, groundAt, rand);
+  buildSuites(quadA, groundAt, wall, (c, t, into, z) => {
+    // MIS across the lift core, facing the track.
+    word("MIS", 0, z, 3.4, 10, (s0, s1, za, zb) => {
+      const q = (s, h) => [c[0] + t[0] * s, c[1] + t[1] * s, h];
+      quadA(q(s0, za), q(s1, za), q(s1, zb), q(s0, zb), [0.75, 0.10, 0.09], [-1, 0, 0]);
+    });
+  });
 
   if (meta.pylon) { G = groundAt(meta.pylon.x, meta.pylon.y); pylon(meta.pylon, quad, rand); }
   for (const [x, y, h] of meta.poles?.xyh ?? []) { G = groundAt(x, y); lightPole(x, y, Math.min(h, 25), rand() * Math.PI, quad); }
@@ -137,7 +130,7 @@ function pylon(p, quad, rand) {
   ];
   const cars = shuffled([2, 3, 5, 8, 9, 11, 12, 14, 17, 19, 20, 22, 23, 24, 31, 34, 38, 41, 42, 43, 45, 47, 48, 51, 54, 71, 77, 99], rand);
   for (const f of faces) {
-    const out = 0.04;
+    const out = 0.15;
     // Face point: s along the face (-span/2..span/2), z height.
     const F = (s, z, lift = 0) => {
       const u = f.u[0] * s + f.n[0] * (f.off + out + lift), v = f.u[1] * s + f.n[1] * (f.off + out + lift);
@@ -148,16 +141,16 @@ function pylon(p, quad, rand) {
     rect(-f.span / 2 + m, f.span / 2 - m, z0 + 0.4, z1 - 0.3, LED_PANEL, null);
     // Header: a red band with MIS in white.
     const hz0 = z1 - 0.3 - 3.2, hz1 = z1 - 0.5;
-    rect(-f.span / 2 + m * 1.5, f.span / 2 - m * 1.5, hz0, hz1, LED_RED, EMISSIVE, 0.01);
-    word("MIS", 0, (hz0 + hz1) / 2, Math.min(2.2, (hz1 - hz0) * 0.7), f.span * 0.7, (s0, s1, za, zb) => rect(s0, s1, za, zb, LED_WHITE, EMISSIVE, 0.02));
+    rect(-f.span / 2 + m * 1.5, f.span / 2 - m * 1.5, hz0, hz1, LED_RED, EMISSIVE, 0.15);
+    word("MIS", 0, (hz0 + hz1) / 2, Math.min(2.2, (hz1 - hz0) * 0.7), f.span * 0.7, (s0, s1, za, zb) => rect(s0, s1, za, zb, LED_WHITE, EMISSIVE, 0.30));
     // The running order.
     const rowH = 1.25, rows = Math.floor((hz0 - 0.4 - (z0 + 0.6)) / rowH);
     const dh = rowH * 0.62, dw = dh * 0.55;
     for (let r = 0; r < rows; r++) {
       const zc = hz0 - 0.5 - (r + 0.5) * rowH;
       const pos = String(r + 1), car = String(cars[r % cars.length]);
-      digits(pos, -f.span / 2 + m * 2 + dw, zc, dw, dh, (s0, s1, za, zb) => rect(s0, s1, za, zb, LED_WHITE, EMISSIVE, 0.02));
-      digits(car, f.span / 2 - m * 2 - dw * (car.length * 1.35) + dw * 0.35, zc, dw, dh, (s0, s1, za, zb) => rect(s0, s1, za, zb, LED_AMBER, EMISSIVE, 0.02));
+      digits(pos, -f.span / 2 + m * 2 + dw, zc, dw, dh, (s0, s1, za, zb) => rect(s0, s1, za, zb, LED_WHITE, EMISSIVE, 0.30));
+      digits(car, f.span / 2 - m * 2 - dw * (car.length * 1.35) + dw * 0.35, zc, dw, dh, (s0, s1, za, zb) => rect(s0, s1, za, zb, LED_AMBER, EMISSIVE, 0.30));
     }
   }
 }
@@ -212,10 +205,42 @@ function lightPole(x, y, h, ang, quad) {
   for (const o of [-1.1, 1.1]) box(x + c * o, y + s * o, h - 0.55, 0.7, 0.45, 0.28, ang, LAMP, quad);
 }
 
-function segDist(x, y, a, b) {
-  const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
-  return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y);
+/** The direction most of an outline's length runs in, modulo a right angle. */
+function squareAngle(poly) {
+  let c = 0, s = 0;
+  const P = simplify(poly, 1.6);
+  for (let i = 0; i < P.length; i++) {
+    const [ax, ay] = P[i], [bx, by] = P[(i + 1) % P.length], L = Math.hypot(bx - ax, by - ay), a = Math.atan2(by - ay, bx - ax) * 4;
+    c += Math.cos(a) * L * L; s += Math.sin(a) * L * L;
+  }
+  return Math.atan2(s, c) / 4;
 }
+/** A traced outline as a building: the rectangle it nearly fills, square to
+ *  the rest of it, or else its corners without the raster's stair steps. */
+function tidy(poly, ang, upper) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (const [x, y] of poly) { const u = x * c + y * s, v = -x * s + y * c; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+  const A = Math.abs(area(poly)), fill = A / ((u1 - u0) * (v1 - v0) || 1);
+  if (fill > (upper ? 0.5 : 0.68)) {
+    const k = Math.min(1, Math.sqrt(fill) * 1.04), cu = (u0 + u1) / 2, cv = (v0 + v1) / 2, a = (u1 - u0) / 2 * k, b = (v1 - v0) / 2 * k;
+    return [[-a, -b], [a, -b], [a, b], [-a, b]].map(([p, q]) => [(cu + p) * c - (cv + q) * s, (cu + p) * s + (cv + q) * c]);
+  }
+  const P = simplify(poly, 1.6);
+  return P.length >= 3 && Math.abs(area(P)) > A * 0.6 ? P : poly;
+}
+/** Douglas-Peucker on a closed ring. */
+function simplify(poly, tol) {
+  const n = poly.length; if (n < 6) return poly;
+  let far = 0, fd = -1; for (let i = 1; i < n; i++) { const d = Math.hypot(poly[i][0] - poly[0][0], poly[i][1] - poly[0][1]); if (d > fd) { fd = d; far = i; } }
+  const run = (a) => {
+    const A = a[0], B = a[a.length - 1], L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1; let k = -1, m = tol;
+    for (let i = 1; i < a.length - 1; i++) { const d = Math.abs((B[0] - A[0]) * (a[i][1] - A[1]) - (B[1] - A[1]) * (a[i][0] - A[0])) / L; if (d > m) { m = d; k = i; } }
+    return k < 0 ? [A, B] : [...run(a.slice(0, k + 1)).slice(0, -1), ...run(a.slice(k))];
+  };
+  return [...run(poly.slice(0, far + 1)).slice(0, -1), ...run([...poly.slice(far), poly[0]]).slice(0, -1)];
+}
+function centre(p) { return [p.reduce((q, r) => q + r[0], 0) / p.length, p.reduce((q, r) => q + r[1], 0) / p.length]; }
 
 // ---- geometry helpers -------------------------------------------------------
 /** An oriented box: centre (x, y), base z0, size w x d x h, turned by ang. */

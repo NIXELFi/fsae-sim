@@ -750,23 +750,23 @@ layout(location = 5) in vec4 aPuff;    // xyz, radius
 layout(location = 6) in vec4 aLook;    // alpha, dust, seed, -
 uniform mat4 uViewProj;
 uniform vec3 uRight, uUp;
-out vec2 vQ; out vec3 vWorld; out vec3 vLook;
+out vec2 vQ; out vec3 vWorld; out vec4 vLook;
 void main() {
   float a = aLook.z * 6.2832, c = cos(a), s = sin(a);
   vec2 q = vec2(c * aPos.x - s * aPos.y, s * aPos.x + c * aPos.y);
   vWorld = aPuff.xyz + (uRight * q.x + uUp * q.y) * aPuff.w;
-  vQ = aPos; vLook = aLook.xyz;
+  vQ = aPos; vLook = aLook;
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 }`;
 const PUFF_FS = `#version 300 es
 precision highp float;
-in vec2 vQ; in vec3 vWorld; in vec3 vLook;
+in vec2 vQ; in vec3 vWorld; in vec4 vLook;
 ${COMMON_FS}
 out vec4 frag;
 void main() {
   float r = length(vQ);
   float n = texture(uMacro, vQ * 0.09 + vLook.z * 7.0).r;
-  float a = (1.0 - smoothstep(0.10, 1.0, r + (n - 0.5) * 0.9)) * (1.0 - smoothstep(0.75, 1.0, r)) * vLook.x * smoothstep(-0.05, 0.12, vWorld.y);
+  float a = (1.0 - smoothstep(0.10, 1.0, r + (n - 0.5) * 0.9)) * (1.0 - smoothstep(0.75, 1.0, r)) * vLook.x * smoothstep(-0.05, 0.12, vWorld.y - vLook.w);
   if (a < 0.004) discard;
   vec3 base = mix(vec3(0.62), vec3(0.42, 0.35, 0.24), vLook.y);
   vec3 c = base * (uSunCol * 0.34 * farShadowAt(vWorld, vec3(0.0, 1.0, 0.0)) + ambientFor(vec3(0.0, 1.0, 0.0)));
@@ -1075,11 +1075,17 @@ void main() {
 // a flag a vertex is, 0 at the pole; the wave runs out from there.
 const SCENE_VS = CAR_VS.replace("uniform mat4 uModel;", "uniform mat4 uModel;\nuniform float uTime;")
   .replace("  vWorld = w.xyz;", `  vec3 wn = mat3(uModel) * aNormal;
-  if (aMat.z > 7.5 && aMat.y > 0.0) {
+  if (aMat.z > 7.5 && aMat.z < 8.5 && aMat.y > 0.0) {
     float ph = uTime * 8.5 - aMat.y * 5.5 + dot(w.xz, vec2(0.7, 1.1));
     w.xyz += wn * (sin(ph) * 0.11 + sin(ph * 1.7 + 1.0) * 0.045) * aMat.y;
     w.y += cos(ph * 0.8) * 0.025 * aMat.y;
     wn = normalize(wn + vec3(wn.z, 0.0, -wn.x) * cos(ph) * 0.55 * aMat.y);
+  }
+  if (aMat.z > 11.5 && aMat.z < 12.5) {
+    // Someone standing about: weight from foot to foot, a slow breath.
+    float t = uTime * 0.55 + aMat.x;
+    w.xz += (vec2(sin(t), cos(t * 0.73 + 1.3)) * 0.022 + vec2(sin(t * 2.3 + aMat.x), 0.0) * 0.006) * aMat.y;
+    w.y += sin(uTime * 1.7 + aMat.x * 3.0) * 0.004 * aMat.y;
   }
   vWorld = w.xyz;`).replace("vNormal = mat3(uModel) * aNormal;", "vNormal = wn;");
 
@@ -1092,6 +1098,7 @@ in vec3 vMat;
 uniform float uAlpha;
 ${COMMON_FS}
 out vec4 frag;
+float hash1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float line(float x, float w) { float f = fwidth(x); return (1.0 - smoothstep(w, w + f, abs(fract(x) - 0.5) )) * (1.0 - smoothstep(0.35, 0.9, f)); }
 void main() {
   float nl = length(vNormal);
@@ -1106,16 +1113,92 @@ void main() {
   float grime = texture(uMacro, vec2(along, y) / 21.0 + vWorld.xz * 0.013).r;
   float rough = 0.85;
   if (kind == 3) {
-    // Bleachers: benches every 0.5 m of rise, each a lit seat over a dark
-    // gap. Beyond a pixel a row it settles to its mean.
-    float r = y / 0.5, f = fwidth(r), k = 1.0 - smoothstep(0.35, 0.9, f);
-    float seat = smoothstep(0.30, 0.42, fract(r)) * (1.0 - smoothstep(0.90, 0.99, fract(r)));
-    float gap = 1.0 - smoothstep(0.06, 0.22, fract(r));
-    vec3 bench = mix(vec3(0.42, 0.43, 0.44), base, seat);
-    bench *= 1.0 - 0.72 * gap;
-    vec3 mean = mix(vec3(0.33, 0.34, 0.35), base, 0.60) * 0.90;
-    base = mix(mean, bench, k);
-    base *= 0.80 + 0.40 * grime;
+    // Seating: metres along in x, rows up in y. Each row a dark footwell, a
+    // bench and its shaded edge; an aisle every 11 m; a tunnel every third.
+    // All of it fades to its own average as it nears a pixel.
+    float x = vMat.x, r = vMat.y, fr = fract(r), row = floor(r);
+    float fx = fwidth(x), fy = fwidth(r), k = 1.0 - smoothstep(0.30, 0.85, fy);
+    float sec = floor(x / 11.0), ax = abs(fract(x / 11.0) - 0.5) * 11.0;
+    float aisle = smoothstep(4.85 - fx, 4.85 + fx, ax);
+    float hs = hash1(vec2(floor(x / 33.0), 3.0));
+    vec3 metal = vec3(0.62, 0.63, 0.65);
+    vec3 paint = hs < 0.62 ? vec3(0.13, 0.24, 0.48) : vec3(0.44, 0.46, 0.50);
+    vec3 bench = mix(paint, metal, step(row, 2.5) + step(26.5, row));
+    float seat = smoothstep(0.40, 0.46, fr) * (1.0 - smoothstep(0.82, 0.88, fr));
+    vec3 well = vec3(0.37, 0.37, 0.36) * (0.55 + 0.9 * fr);
+    vec3 near = mix(well, bench * (0.86 + 0.5 * (fr - 0.4)), seat);
+    near *= 1.0 - 0.6 * smoothstep(0.88, 0.94, fr);
+    vec3 mean = mix(vec3(0.27, 0.27, 0.27), bench, 0.56);
+    // A test-day crowd: groups here and there, thickest low down.
+    float px = max(fx / 0.56, fy * 1.4), ck = 1.0 - smoothstep(0.30, 0.95, px);
+    // They sit upright, not flat on the rake: slide each pixel back along the
+    // line of sight to the upright plane its row sits in.
+    vec3 sight = vWorld - uCam;
+    vec2 into = -normalize(vNormal.xz + 1e-5), side = vec2(into.y, -into.x);
+    vec3 px1 = dFdx(vWorld), px2 = dFdy(vWorld);
+    side *= sign(dot(px1.xz, side) * dFdx(x) + dot(px2.xz, side) * dFdy(x) + 1e-9);
+    float slant = clamp(dot(sight.xz, side) / max(dot(sight.xz, into), 0.05), -2.5, 2.5);
+    float cx = (x - slant * fr * 0.69) / 0.56;
+    vec2 cell = vec2(floor(cx), row);
+    float group = smoothstep(0.42, 0.75, textureLod(uMacro, vec2(cell.x * 0.56 / 140.0, row / 60.0), 0.0).a) * (1.0 - smoothstep(16.0, 40.0, row));
+    float there = step(hash1(cell), group * 0.62);
+    vec3 shirt = 0.06 + 0.62 * vec3(hash1(cell + 17.0), hash1(cell + 31.0), hash1(cell + 47.0));
+    shirt = mix(vec3(dot(shirt, vec3(0.333))), shirt, 0.42);
+    shirt *= 0.35 + 1.1 * hash1(cell + 61.0);
+    vec3 skin = mix(vec3(0.72, 0.52, 0.41), vec3(0.36, 0.25, 0.19), hash1(cell + 5.0));
+    vec2 q = vec2(fract(cx) - 0.5, fr);
+    // Shoulders over a seated body, then a head with hair on it.
+    q.x += (hash1(cell + 71.0) - 0.5) * 0.22;
+    float half_ = mix(0.25, 0.33, smoothstep(0.02, 0.30, q.y)) * (1.0 - 0.55 * smoothstep(0.44, 0.62, q.y));
+    float aw = max(fx / 0.56, 0.02), ah = max(fy, 0.02);
+    float body = (1.0 - smoothstep(half_ - aw * 0.5, half_ + aw * 0.5, abs(q.x))) * (1.0 - smoothstep(0.60 - ah * 0.5, 0.60 + ah * 0.5, q.y));
+    float hd = length(vec2(q.x / 0.175, (q.y - 0.745) / 0.15));
+    float head = 1.0 - smoothstep(0.88, 1.12, hd);
+    vec3 hair = mix(vec3(0.05, 0.04, 0.035), hash1(cell + 83.0) < 0.4 ? shirt : vec3(0.30, 0.21, 0.13), step(0.5, hash1(cell + 89.0)));
+    near = mix(near, shirt * (0.55 + 0.8 * q.y), body * there * ck);
+    near = mix(near, q.y > 0.79 ? hair : skin, head * there * ck);
+    mean = mix(mean, vec3(0.42, 0.38, 0.37), group * 0.30);
+    // Aisle: pale stairs, two to a row, with a yellow nosing.
+    float st = fract(r * 2.0);
+    vec3 stair = mix(vec3(0.60, 0.60, 0.58) * (0.72 + 0.4 * st), vec3(0.72, 0.60, 0.16), step(0.86, st) * 0.7);
+    near = mix(near, stair, aisle); mean = mix(mean, vec3(0.54, 0.54, 0.51), aisle);
+    base = mix(mean, near, k);
+    // Tunnels out to the concourse.
+    float tx = abs(fract(x / 33.0 + 0.1667) - 0.5) * 33.0, ty = r - 13.0;
+    float frame = step(0.0, ty) * step(ty, 6.4) * (1.0 - smoothstep(1.7, 1.7 + fx, tx));
+    float hole = step(0.4, ty) * step(ty, 5.6) * (1.0 - smoothstep(1.25, 1.25 + fx, tx));
+    base = mix(base, vec3(0.66, 0.66, 0.64), frame); base = mix(base, vec3(0.05), hole);
+    base *= 0.82 + 0.36 * grime;
+    n = normalize(n + 0.0);
+  } else if (kind == 9 || kind == 10) {
+    // Windows, in bays along the wall and storeys up it.
+    vec2 g = vMat.xy, c = floor(g), q = g - c, f = max(fwidth(g), vec2(1e-4));
+    float k = 1.0 - smoothstep(0.45, 1.1, max(f.x, f.y));
+    vec2 lo = kind == 9 ? vec2(0.20, 0.36) : vec2(0.035, 0.10), hi = kind == 9 ? vec2(0.80, 0.80) : vec2(0.965, 0.94);
+    float hh = hash1(c + floor(vWorld.xz / 60.0).x);
+    bool door = kind == 9 && c.y < 0.5 && hh < 0.30;
+    if (door) { lo = vec2(0.08, -0.1); hi = vec2(0.92, 0.84); }
+    vec2 e = smoothstep(lo - f * 0.5, lo + f * 0.5, q) * (1.0 - smoothstep(hi - f * 0.5, hi + f * 0.5, q));
+    float open = e.x * e.y * step(0.0, g.y);
+    vec2 rim = 0.05 + f * 0.5;
+    vec2 e2 = smoothstep(lo - rim, lo - rim + f, q) * (1.0 - smoothstep(hi + rim - f, hi + rim, q));
+    float trim = kind == 9 ? e2.x * e2.y * step(0.0, g.y) : 0.0;
+    float full = kind == 9 ? 0.26 : 0.78;
+    if (kind == 9) base *= 1.0 - 0.35 * (1.0 - smoothstep(0.14 - f.y * 0.5, 0.14 + f.y * 0.5, g.y));
+    vec3 wallC = base * (0.88 + 0.24 * grime) * (1.0 - 0.10 * line(g.y, 0.03) * k);
+    if (kind == 10) wallC = vec3(0.62, 0.63, 0.64);
+    // The reveal's own shade across the head of the opening, a blind part way
+    // down some, and a room's gloom behind the rest.
+    vec3 glass = vec3(0.045, 0.058, 0.075) * (0.7 + 0.8 * hh);
+    float blind = step(0.62, hh) * step(hi.y - (hh - 0.55) * 0.7, q.y);
+    glass = mix(glass, vec3(0.44, 0.43, 0.40), blind * 0.8);
+    glass *= 1.0 - 0.45 * smoothstep(hi.y - 0.10, hi.y, q.y);
+    vec3 inside = glass; float gr = 0.09;
+    if (door) { inside = (hh < 0.15 ? vec3(0.50, 0.51, 0.52) : vec3(0.30, 0.34, 0.42)) * (0.86 + 0.14 * step(0.25, fract(q.y * 9.0 / max(0.84, 0.01)))); gr = 0.6; }
+    vec3 nearC = mix(mix(wallC, vec3(0.74, 0.74, 0.73), trim * 0.8), inside, open);
+    vec3 meanC = mix(wallC, vec3(0.055, 0.07, 0.09), g.y > 0.0 ? full : 0.0);
+    base = mix(meanC, nearC, k);
+    rough = mix(mix(0.85, 0.35, full), mix(0.85, gr, open), k);
   } else if (kind == 4) {
     // Clad wall: panel joints, a rain-streaked top, dirt along the bottom.
     base *= 1.0 - 0.20 * line(along / 2.4 + 0.5, 0.008) - 0.12 * line(y / 1.2 + 0.5, 0.012);
@@ -2411,6 +2494,7 @@ export class Renderer {
     // plane (banking, grass rows, grades): the car is drawn standing on it.
     // On and near the course the ground is 0 and this is the identity.
     const gp = this.groundPose(cam);
+    this._groundZ = gp.z;   // marks and smoke are laid at the height the car is drawn at
     const h = cam.cgHeight ?? 0;
     // The body's bounce over rough ground (main.js `_bump`), + = up.
     const bz = cam.bumpZ || 0;
@@ -2497,7 +2581,9 @@ export class Renderer {
     // the near plane, so halving it doubled the z-fighting between the
     // ribbon, the cone plates and the venue's 2-4 mm layers at range. The
     // far plane costs next to nothing by comparison: 4 km, past the haze.
-    perspective(this.proj, fovRad, aspect, 0.12, 4000);
+    // From outside nothing is within a third of a metre, and the depth steps at
+    // range go as one over this: it is what keeps far buildings from flickering.
+    perspective(this.proj, fovRad, aspect, s.view?.rigid ? 0.16 : 0.36, 4000);
     lookAlong(this.view, eye, forward, up);
     multiply(this.viewProj, this.proj, this.view);
     frustumPlanes(this.viewProj, this._planes);
@@ -2874,7 +2960,7 @@ export class Renderer {
       if (!dust && slide < 0.45 || p.live.length >= PUFF_MAX) continue;
       p.next[i] = t + (dust ? 0.05 : 0.045);
       const r = () => { p.k = (p.k * 16807 + 11) % 2147483647; return p.k / 2147483647; };
-      p.live.push({ x, z, y: 0.12, vx: vx * 0.22 + (r() - 0.5) * 0.9, vz: vz * 0.22 + (r() - 0.5) * 0.9, vy: 0.35 + r() * 0.45,
+      p.live.push({ x, z, y: 0.12 + (this._groundZ || 0), g: this._groundZ || 0, vx: vx * 0.22 + (r() - 0.5) * 0.9, vz: vz * 0.22 + (r() - 0.5) * 0.9, vy: 0.35 + r() * 0.45,
         t, life: dust ? 1.0 + r() * 0.6 : 0.8 + r() * 0.5, a: dust ? 0.34 * Math.min(1, v / 16) : 0.33 * slide, dust: dust ? 1 : 0, s: r() });
     }
   }
@@ -2887,7 +2973,7 @@ export class Renderer {
     for (const q of p.live) {
       const g = t - q.t, k = g / q.life, drag = (1 - Math.exp(-2.2 * g)) / 2.2;
       p.data.set([q.x + q.vx * drag, q.y + q.vy * g, q.z + q.vz * drag, 0.16 + 1.05 * Math.sqrt(k),
-        q.a * Math.min(1, k * 10) * (1 - k), q.dust, q.s, 0], n++ * 8);
+        q.a * Math.min(1, k * 10) * (1 - k), q.dust, q.s, q.g], n++ * 8);
     }
     if (!n) return;
     gl.useProgram(this.progPuff);
@@ -3024,7 +3110,7 @@ export class Renderer {
     const sk = this.skid;
     const v = sk.seg;
     const put = (k, x, z, alpha, side) => {
-      v[k] = x; v[k + 1] = SKID_Y; v[k + 2] = z; v[k + 3] = alpha; v[k + 4] = side;
+      v[k] = x; v[k + 1] = SKID_Y + (this._groundZ || 0); v[k + 2] = z; v[k + 3] = alpha; v[k + 4] = side;
     };
     put(0, ax + aox, az + aoz, aa, 1); put(5, ax - aox, az - aoz, aa, -1); put(10, bx - box, bz - boz, ba, -1);
     put(15, ax + aox, az + aoz, aa, 1); put(20, bx - box, bz - boz, ba, -1); put(25, bx + box, bz + boz, ba, 1);
