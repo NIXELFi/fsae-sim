@@ -48,6 +48,8 @@ const SKID_FLOATS = 6 * 5;
 /** Half-width of a mark, metres -- a bit under the slick's 7 in, since only
  *  the loaded shoulder really scrubs. */
 const SKID_HALF_W = 0.07;
+/** Most puffs of smoke and dust alive at once. */
+const PUFF_MAX = 96;
 /** Height of the marks above the deck: over the ribbon, under a cone's plate. */
 const SKID_Y = 0.018;
 // Two cascades: a tight box for the car's own shadow and a wide one so the
@@ -505,7 +507,11 @@ void main() {
 
   // Below the horizon there is nothing but the ground plane, which is fogged
   // to the same colour; a slightly darker band there hides any seam.
-  if (y < 0.0) c = uHorizon * 0.80;
+  // The last few degrees sink into the same haze the ground does, so land and
+  // sky meet in a haze and not along a ruled line, from the seat or from above.
+  float cs = max(cosSun, 0.0);
+  vec3 hz = uHorizon * 0.80 + uSunCol * 0.045 * cs * cs * cs * cs;
+  c = mix(hz, c, smoothstep(-0.004, 0.055, y));
   frag = finish(c);
 }`;
 
@@ -583,7 +589,11 @@ void asphaltAt(vec2 p, vec2 dx, vec2 dy, out float tone, out vec3 n, out float r
   float far = mm;
 #endif
   tone *= 1.0 + 0.62 * (m.r - mm) + 0.55 * (far - mm);
-  tone *= 1.0 - 0.62 * m.g;                    // cracks
+  // From the air the same stains come round every 46 m: let them go once a
+  // pixel covers a hand's width of ground, the cracks a little later.
+  float px = length(dx) + length(dy);
+  m.b *= 1.0 - 0.9 * smoothstep(0.10, 0.45, px);
+  tone *= 1.0 - 0.62 * m.g * (1.0 - 0.6 * smoothstep(0.2, 0.9, px));   // cracks
   tone *= 1.0 - 0.30 * m.b;                    // drips and stains
   n = normalize(vec3(a.g - 0.5, 0.85, a.b - 0.5));
   rough = 0.86 - 0.20 * m.b - 0.10 * (m.r - mm);
@@ -729,6 +739,39 @@ void main() {
   float edge = 1.0 - smoothstep(0.45 - w, 1.0, abs(vSide));
   // Only alpha matters under (ZERO, ONE_MINUS_SRC_ALPHA).
   frag = vec4(0.0, 0.0, 0.0, vA * fade * edge);
+}`;
+
+// Tyre smoke and the dust off dry grass: a small pool of soft discs that face
+// the eye, lit as one lump. Few, faint and short-lived, because blended pixels
+// right behind the car are the dearest there are; Low draws none.
+const PUFF_VS = `#version 300 es
+layout(location = 0) in vec2 aPos;
+layout(location = 5) in vec4 aPuff;    // xyz, radius
+layout(location = 6) in vec4 aLook;    // alpha, dust, seed, -
+uniform mat4 uViewProj;
+uniform vec3 uRight, uUp;
+out vec2 vQ; out vec3 vWorld; out vec3 vLook;
+void main() {
+  float a = aLook.z * 6.2832, c = cos(a), s = sin(a);
+  vec2 q = vec2(c * aPos.x - s * aPos.y, s * aPos.x + c * aPos.y);
+  vWorld = aPuff.xyz + (uRight * q.x + uUp * q.y) * aPuff.w;
+  vQ = aPos; vLook = aLook.xyz;
+  gl_Position = uViewProj * vec4(vWorld, 1.0);
+}`;
+const PUFF_FS = `#version 300 es
+precision highp float;
+in vec2 vQ; in vec3 vWorld; in vec3 vLook;
+${COMMON_FS}
+out vec4 frag;
+void main() {
+  float r = length(vQ);
+  float n = texture(uMacro, vQ * 0.09 + vLook.z * 7.0).r;
+  float a = (1.0 - smoothstep(0.10, 1.0, r + (n - 0.5) * 0.9)) * (1.0 - smoothstep(0.75, 1.0, r)) * vLook.x * smoothstep(-0.05, 0.12, vWorld.y);
+  if (a < 0.004) discard;
+  vec3 base = mix(vec3(0.62), vec3(0.42, 0.35, 0.24), vLook.y);
+  vec3 c = base * (uSunCol * 0.34 * farShadowAt(vWorld, vec3(0.0, 1.0, 0.0)) + ambientFor(vec3(0.0, 1.0, 0.0)));
+  frag = finish(applyFog(c, vWorld));
+  frag.a = a;
 }`;
 
 const RIBBON_VS = `#version 300 es
@@ -1028,6 +1071,18 @@ void main() {
 // the vertex's kind (aMat.z), from render/sitebuild.js.
 //   0 plain   2 lit from within   3 bleacher rows   4 clad wall
 //   5 glass   6 roof              7 concrete        8 fabric
+// The scenery's: the car's, plus cloth that moves. `aMat.y` is how far along
+// a flag a vertex is, 0 at the pole; the wave runs out from there.
+const SCENE_VS = CAR_VS.replace("uniform mat4 uModel;", "uniform mat4 uModel;\nuniform float uTime;")
+  .replace("  vWorld = w.xyz;", `  vec3 wn = mat3(uModel) * aNormal;
+  if (aMat.z > 7.5 && aMat.y > 0.0) {
+    float ph = uTime * 8.5 - aMat.y * 5.5 + dot(w.xz, vec2(0.7, 1.1));
+    w.xyz += wn * (sin(ph) * 0.11 + sin(ph * 1.7 + 1.0) * 0.045) * aMat.y;
+    w.y += cos(ph * 0.8) * 0.025 * aMat.y;
+    wn = normalize(wn + vec3(wn.z, 0.0, -wn.x) * cos(ph) * 0.55 * aMat.y);
+  }
+  vWorld = w.xyz;`).replace("vNormal = mat3(uModel) * aNormal;", "vNormal = wn;");
+
 const SCENE_FS = `#version 300 es
 precision highp float;
 in vec3 vColor;
@@ -1143,7 +1198,7 @@ void main() {
   vec3 base = toLinear(vColor * (0.56 + 0.90 * t.r));
   float wrap = max((dot(n, uSun) + 0.25) / 1.25, 0.0) * 0.80;
   float through = pow(max(dot(-v, uSun), 0.0), 3.0) * 0.55 + 0.05;
-  vec3 c = base * (uSunCol * sh * (wrap + through * vec3(0.95, 1.0, 0.45)) + ambientFor(n) * (0.55 + 0.6 * t.r));
+  vec3 c = base * (uSunCol * sh * (wrap + through * vec3(0.80, 1.0, 0.45)) + ambientFor(n) * (0.55 + 0.6 * t.r));
   frag = finish(applyFog(c, vWorld));
   frag.a = cov;
 }`;
@@ -1345,6 +1400,7 @@ export class Renderer {
     this.quad = quadVao(gl);
     this.groundQuad = quadVao(gl);
     this.skid = this.makeSkidBuffer();
+    this.puffs = this.makePuffs();
 
     this.cone = this.makeInstanced(coneMesh(), 4096);
     this.post = this.makeInstanced(boxMesh(0.12, 2.1, 0.12, [0.85, 0.85, 0.88]), 8);
@@ -2009,8 +2065,8 @@ export class Renderer {
       const defs = `#define Q_SHADOWS ${q.shadows}\n#define Q_DETAIL ${q.detail}\n#define SHADOW_RES ${q.shadowSize}.0\n#define Q_MSAA ${this.msaa ? 1 : 0}\n`;
       const progs = {
         sky: [SKY_VS, SKY_FS], ground: [GROUND_VS, GROUND_FS], ribbon: [RIBBON_VS, RIBBON_FS],
-        skid: [SKID_VS, SKID_FS], prop: [PROP_VS, PROP_FS], car: [CAR_VS, CAR_FS],
-        scene: [CAR_VS, SCENE_FS], leaf: [LEAF_VS, LEAF_FS], depthLeaf: [DEPTH_LEAF_VS, DEPTH_LEAF_FS],
+        skid: [SKID_VS, SKID_FS], puff: [PUFF_VS, PUFF_FS], prop: [PROP_VS, PROP_FS], car: [CAR_VS, CAR_FS],
+        scene: [SCENE_VS, SCENE_FS], leaf: [LEAF_VS, LEAF_FS], depthLeaf: [DEPTH_LEAF_VS, DEPTH_LEAF_FS],
         screen: [SCREEN_VS, SCREEN_FS], depthCar: [DEPTH_CAR_VS, DEPTH_FS], depthProp: [DEPTH_PROP_VS, DEPTH_FS],
       };
       const built = {};
@@ -2021,8 +2077,8 @@ export class Renderer {
       // previous set drawing rather than half of each.
       for (const p of [this.progSky, this.progGround, this.progRibbon, this.progSkid, this.progProp,
         this.progCar, this.progScreen, this.progDepthCar, this.progDepthProp, this.progSite,
-        this.progScene, this.progLeaf, this.progDepthLeaf]) if (p) gl.deleteProgram(p);
-      this.progSite = built.site;
+        this.progScene, this.progLeaf, this.progDepthLeaf, this.progPuff]) if (p) gl.deleteProgram(p);
+      this.progSite = built.site; this.progPuff = built.puff;
       this.progScene = built.scene; this.progLeaf = built.leaf; this.progDepthLeaf = built.depthLeaf;
       this.progSky = built.sky; this.progGround = built.ground; this.progRibbon = built.ribbon;
       this.progSkid = built.skid; this.progProp = built.prop; this.progCar = built.car;
@@ -2035,7 +2091,7 @@ export class Renderer {
       for (const [name, prog] of Object.entries({
         sky: this.progSky, ground: this.progGround, ribbon: this.progRibbon,
         prop: this.progProp, car: this.progCar, depthCar: this.progDepthCar, depthProp: this.progDepthProp,
-        skid: this.progSkid, site: this.progSite,
+        skid: this.progSkid, puff: this.progPuff, site: this.progSite,
         scene: this.progScene, leaf: this.progLeaf, depthLeaf: this.progDepthLeaf,
       })) {
         const map = {};
@@ -2052,7 +2108,7 @@ export class Renderer {
       // that is INVALID_OPERATION on the draw, whichever pass draws first.
       const units = { uShadow0: 0, uShadow1: 1, uLivery: LIVERY_UNIT, uShadowScene: SCENE_SHADOW_UNIT, uClouds: CLOUD_UNIT,
         uOrtho: SITE_ORTHO_UNIT, uClass: SITE_CLASS_UNIT, uAsphalt: ASPHALT_UNIT, uMacro: MACRO_UNIT, uGrassT: GRASS_UNIT, uFoliage: FOLIAGE_UNIT };
-      const byName = { sky: this.progSky, ground: this.progGround, ribbon: this.progRibbon, prop: this.progProp, car: this.progCar,
+      const byName = { sky: this.progSky, ground: this.progGround, ribbon: this.progRibbon, puff: this.progPuff, prop: this.progProp, car: this.progCar,
         site: this.progSite, scene: this.progScene, leaf: this.progLeaf, depthLeaf: this.progDepthLeaf };
       for (const [name, prog] of Object.entries(byName)) {
         gl.useProgram(prog);
@@ -2102,6 +2158,7 @@ export class Renderer {
   /** Build the course ribbon and the static props for a track. */
   setTrack(track) {
     this.clearSkids();
+    this.puffs.live.length = 0;
     const gl = this.gl;
     this.track = track;
     if (this.venue) this.deleteMesh(this.venue);
@@ -2575,6 +2632,7 @@ export class Renderer {
     gl.depthMask(true);
 
     this.drawVeil(eye);
+    this.drawPuffs(eye, right, up);
 
     // The ghost last, because it is translucent and has to blend over
     // whatever is behind it -- the sky included.
@@ -2776,6 +2834,79 @@ export class Renderer {
     ]);
   }
 
+  makePuffs() {
+    const gl = this.gl, vao = gl.createVertexArray(), quad = gl.createBuffer(), buf = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, PUFF_MAX * 32, gl.DYNAMIC_DRAW);
+    for (const [loc, off] of [[5, 0], [6, 16]]) {
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 32, off);
+      gl.vertexAttribDivisor(loc, 1);
+    }
+    gl.bindVertexArray(null);
+    return { vao, buf, data: new Float32Array(PUFF_MAX * 8), live: [], at: 0, last: new Float32Array(8), next: [0, 0, 0, 0], k: 0 };
+  }
+
+  /** Whether a drawn point is on the real site's grass (class 0). */
+  _onGrass(x, z) {
+    const s = this.track?.site;
+    if (!s?.site?.klass || !s.place) return false;
+    const [px, py] = s.place.toSite(x, -z), i = Math.floor(px / s.site.res), j = Math.floor(-py / s.site.res);
+    return i >= 0 && j >= 0 && i < s.site.W && s.site.klass[j * s.site.W + i] === 0;
+  }
+
+  /** New puffs from any wheel sliding hard, or running over grass. */
+  addPuffs(intensity) {
+    const p = this.puffs, t = this.time, dt = t - p.at;
+    if (this.quality?.id === "low") return;
+    if (dt > 0) p.at = t;
+    for (let i = 0; i < 4; i++) {
+      const x = this._hubXZ[i * 2], z = this._hubXZ[i * 2 + 1];
+      const vx = (x - p.last[i * 2]) / dt, vz = (z - p.last[i * 2 + 1]) / dt, v = Math.hypot(vx, vz);
+      p.last[i * 2] = x; p.last[i * 2 + 1] = z;
+      if (!(dt > 0 && dt < 0.2) || !(v > 5 && v < 60) || t < p.next[i]) continue;
+      const slide = intensity[i] ?? 0, dust = this._onGrass(x, z);
+      if (!dust && slide < 0.45 || p.live.length >= PUFF_MAX) continue;
+      p.next[i] = t + (dust ? 0.05 : 0.045);
+      const r = () => { p.k = (p.k * 16807 + 11) % 2147483647; return p.k / 2147483647; };
+      p.live.push({ x, z, y: 0.12, vx: vx * 0.22 + (r() - 0.5) * 0.9, vz: vz * 0.22 + (r() - 0.5) * 0.9, vy: 0.35 + r() * 0.45,
+        t, life: dust ? 1.0 + r() * 0.6 : 0.8 + r() * 0.5, a: dust ? 0.34 * Math.min(1, v / 16) : 0.33 * slide, dust: dust ? 1 : 0, s: r() });
+    }
+  }
+
+  drawPuffs(eye, right, up) {
+    const p = this.puffs, gl = this.gl, t = this.time;
+    if (!p.live.length) return;
+    p.live = p.live.filter((q) => t >= q.t && t - q.t < q.life);
+    let n = 0;
+    for (const q of p.live) {
+      const g = t - q.t, k = g / q.life, drag = (1 - Math.exp(-2.2 * g)) / 2.2;
+      p.data.set([q.x + q.vx * drag, q.y + q.vy * g, q.z + q.vz * drag, 0.16 + 1.05 * Math.sqrt(k),
+        q.a * Math.min(1, k * 10) * (1 - k), q.dust, q.s, 0], n++ * 8);
+    }
+    if (!n) return;
+    gl.useProgram(this.progPuff);
+    const u = this.u.puff;
+    this.setCommon(u, eye);
+    gl.uniformMatrix4fv(u.uViewProj, false, this.viewProj);
+    gl.uniform3f(u.uRight, right[0], right[1], right[2]);
+    gl.uniform3f(u.uUp, up[0], up[1], up[2]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, p.buf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.data, 0, n * 8);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.bindVertexArray(p.vao);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, n);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
   makeSkidBuffer() {
     const gl = this.gl;
     const vao = gl.createVertexArray();
@@ -2830,6 +2961,7 @@ export class Renderer {
    * seek) breaks the strip rather than drawing a streak across the course.
    */
   addSkids(intensity) {
+    this.addPuffs(intensity);
     const sk = this.skid;
     for (let i = 0; i < 4; i++) {
       const x = this._hubXZ[i * 2];

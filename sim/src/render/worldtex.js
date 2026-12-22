@@ -168,16 +168,18 @@ float dens(vec3 p, bool fine) {
   if (h < 0.0 || h > 1.0) return 0.0;
   // Where a cloud is, and how tall it grows there.
   vec3 q = vec3(p.x, 0.0, p.z);
-  float cov = n3(q * 0.34 + 11.0) * 0.58 + n3(q * 0.93 + 5.0) * 0.42;
-  cov = smoothstep(0.535, 0.75, cov);
+  // The field is bent by a finer one, so no outline is a plain oval.
+  q += (vec3(n3(q * 1.7 + 61.0), 0.0, n3(q * 1.7 + 87.0)) - vec3(0.5, 0.0, 0.5)) * 0.85;
+  float cov = n3(q * 0.40 + 11.0) * 0.56 + n3(q * 1.05 + 5.0) * 0.44;
+  cov = smoothstep(0.565, 0.80, cov);
   if (cov <= 0.0) return 0.0;
   // Flat base, sides that stand up, a top that rolls over: not a cone.
   float top = 0.30 + 0.62 * n3(q * 0.75 + 31.0);
-  float d = min(1.0, cov * 2.2) * smoothstep(0.0, 0.05, h) - smoothstep(top * 0.35, top * 1.15, h) * (1.25 - 0.35 * cov);
+  float d = min(1.0, cov * 2.2) * smoothstep(0.0, 0.13, h - 0.07 * n3(p * 1.9 + 43.0)) - smoothstep(top * 0.35, top * 1.15, h) * (1.25 - 0.35 * cov);
   if (d <= 0.12) return 0.0;
   float b = (1.0 - bil(p * 2.1)) * 0.46 + (1.0 - bil(p * 4.7 + 3.1)) * 0.30;
-  if (fine) b += (1.0 - bil(p * 10.3 + 7.7)) * 0.17 + (1.0 - bil(p * 23.0)) * 0.09; else b += 0.12;
-  return clamp((d - b * (0.62 + 0.5 * h)) * 3.2, 0.0, 1.0);
+  if (fine) b += (1.0 - bil(p * 10.3 + 7.7)) * 0.21 + (1.0 - bil(p * 23.0)) * 0.13; else b += 0.15;
+  return clamp((d - b * (0.66 + 0.55 * h)) * 2.5, 0.0, 1.0);
 }
 float hit(vec3 d, float h) { float b = RE * d.y; return -b + sqrt(b * b + 2.0 * RE * h + h * h); }
 void main() {
@@ -202,9 +204,9 @@ void main() {
     float h = clamp((alt(p) - H0) / (H1 - H0), 0.0, 1.0);
     // Beer, plus a slower term standing in for multiple scattering.
     float lit = max(exp(-od * 9.0), 0.55 * exp(-od * 2.0));
-    float a = 1.0 - exp(-s * dt * 15.0);
+    float a = 1.0 - exp(-s * dt * 12.0);
     sunE += T * a * lit * ph;
-    ambE += T * a * (0.45 + 0.55 * smoothstep(0.0, 0.55, h));
+    ambE += T * a * (0.62 + 0.40 * smoothstep(0.0, 0.45, h));
     T *= 1.0 - a;
   }
   float A = 1.0 - T;
