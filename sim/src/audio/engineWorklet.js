@@ -24,7 +24,10 @@ import { RecordedEngine, parseBank } from "./recordedEngine.js";
  * more on a closed throttle and in a cut, where the pops and the cut cylinders
  * are the model's, and more in the cockpit, where the intake is.
  */
-export const RECORDED = { gain: 0.33, under: 0.28, underClosed: 0.8, cockpit: 0.17 };
+export const RECORDED = { gain: 0.33, under: 0.10, underClosed: 0.8, cockpit: 0.10 };
+
+/** Gear change: level while the ignition is cut, and the bark after it. */
+export const SHIFT = { dip: 0.22, bark: 1.6, barkBlocks: 22 };
 
 const ENGINES = {
   "cbr600rr-sdm26": cbr600rrSdm26,
@@ -52,11 +55,13 @@ class EngineProcessor extends AudioWorkletProcessor {
     this.under = RECORDED.underClosed;
     this.silent = false;
     this.gain = 1;
+    this.shiftGain = 1; this.bark = 0; this.heldThrottle = 0; this.heldLevel = 0;
 
     this.port.onmessage = (e) => {
       const m = e.data || {};
       switch (m.type) {
         case "operating-point":
+          this.shift = !!m.shift;
           this.engine.setOperatingPoint(m.rpm, m.throttle, m.torqueNm, !!m.cut, !!m.overrun);
           break;
         case "running":
@@ -99,6 +104,7 @@ class EngineProcessor extends AudioWorkletProcessor {
       // `currentTime` is the start of this render quantum (128 samples).
       while (this.timelineAt < tl.length && tl[this.timelineAt].at <= currentTime) {
         const m = tl[this.timelineAt++];
+        this.shift = !!m.shift;
         this.engine.setOperatingPoint(m.rpm, m.throttle, m.torqueNm, !!m.cut, !!m.overrun);
       }
     }
@@ -108,7 +114,20 @@ class EngineProcessor extends AudioWorkletProcessor {
       const op = this.engine.op, open = op.cut ? 0.4 : Math.min(1, op.throttle * 2);
       const to = RECORDED.underClosed + (RECORDED.under - RECORDED.underClosed) * open + (this.engine.config.cabin === "cockpit" ? RECORDED.cockpit : 0);
       this.under += (to - this.under) * 0.12;
-      this.recorded.mix(channel, op, crank, level, this.engine.level, this.under, RECORDED.gain);
+      // A shift: the real car drops about 12 dB and barks as it catches, it
+      // does not fall silent. So the recording keeps the load it had and is
+      // only turned down, then overshoots for a moment on re-engagement.
+      let rop = op, l0 = level, l1 = this.engine.level, g0 = this.shiftGain;
+      if (this.shift) {
+        rop = { rpm: op.rpm, throttle: this.heldThrottle, cut: false };
+        l0 = l1 = this.heldLevel; this.shiftGain += (SHIFT.dip - this.shiftGain) * 0.14; this.bark = SHIFT.barkBlocks; this.under = RECORDED.under;
+      } else {
+        this.heldThrottle = op.throttle; this.heldLevel = this.engine.level;
+        const barking = this.bark > 0 && op.throttle > 0.3;
+        this.shiftGain += ((barking ? SHIFT.bark : 1) - this.shiftGain) * 0.25;
+        if (this.bark > 0) this.bark--;
+      }
+      this.recorded.mix(channel, rop, crank, l0 * g0, l1 * this.shiftGain, this.under, RECORDED.gain);
     }
 
     if (this.gain !== 1) {

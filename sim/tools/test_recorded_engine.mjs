@@ -8,7 +8,7 @@ const ok = (c, m) => { console.log(`  ${c ? "ok  " : "FAIL"}  ${m}`); if (!c) fa
 const raw = readFileSync(new URL("../data/engine-cycles.bin", import.meta.url));
 const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
 const bank = parseBank(buf);
-ok(bank && bank.n > 500 && bank.len === 1024, `bank parses: ${bank?.n} cycles`);
+ok(bank && bank.n >= 15 && bank.len === 1024 && bank.rpm.every((r, i) => !i || r > bank.rpm[i - 1]) && bank.rpm[bank.n - 1] >= 13000, `bank parses: ${bank?.n} tables, rising, up to ${bank?.rpm[bank.n - 1]} rpm`);
 ok(parseBank(new ArrayBuffer(8)) === null && parseBank(buf.slice(0, 5000)) === null, "a short or cut-off file is refused");
 
 const FS = 48000;

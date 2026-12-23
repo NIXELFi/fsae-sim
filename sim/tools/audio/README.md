@@ -29,7 +29,7 @@ Run everything from this folder (`sim/tools/audio`).
 | Compare real vs sim | `python compare.py out/real.wav out/sim.wav --real-rpm-min 4000 --real-rpm-max 15000` | `out/compare_*/` |
 | Real launch/accel clip, start to finish | `python accel_ab.py clip.MOV` | `out/<clip>_ab/` (listening files, video with sim audio), then run the printed `compare.py` command |
 | Prove the tooling | `python validate.py` | `out/validation/`, exits 1 on any failure |
-| Rebuild the recorded engine | `python build_bank.py sweep.wav idle.wav --sweep t0 t1 --sweep-rpm t:rpm ... --idle t0 t1 --match clip.wav:t0:t1 ...` | `sim/data/engine-cycles.bin`, played by `src/audio/recordedEngine.js` over the model; check with `node ../test_recorded_engine.mjs` |
+| Rebuild the recorded engine | `python build_bank.py sweep.wav idle.wav --sweep t0 t1 --sweep-rpm t:rpm ... --idle t0 t1 -o idle-bank.bin` for the idle, then `python build_tables.py --clip a.wav=a_analysis/frames.csv@t0-t1,... --idle idle-bank.bin -o ../../data/engine-cycles.bin` | `sim/data/engine-cycles.bin`, played by `src/audio/recordedEngine.js` over the model; `VOICE` there sets how raspy, warm and uneven it is. Check with `node ../test_recorded_engine.mjs` |
 | Score a model change against a clip | `python score_ab.py out/<clip>_ab [--overrides tweak.json] [--t-max 2.4]` | one JSON line: per-order sim-minus-real, slope, centroid |
 
 ## What each step does
@@ -129,3 +129,10 @@ Known weak spots:
   only 52% of frames within 5%.
 - Shift instants track at about 2.4% error.
 - Closed-throttle overrun in the sim is weakly tonal.
+
+**build_tables.py.** The shipped bank came from four phone clips of SDM26
+driving in autumn 2026: 13 stretches, 2,072 cycles, 5,000 to 13,500 rpm (`2.wav`
+0.3-2.35, 4.4-6.55, 18.8-21.15; `3.wav` 3.5-5.4, 5.8-8.0, 20-25, 45.5-50;
+`6.wav` 0.2-1.3; `7.wav` 1.0-1.45, 1.65-2.1, 2.3-3.0, 3.15-3.9, 4.1-5.5). The
+clips are not in the repo. A phone's automatic gain and the night's wind are in
+them; a proper outdoor recording with the ECU log running would do better.

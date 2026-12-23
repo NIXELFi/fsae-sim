@@ -1,7 +1,8 @@
-"""Cut the real engine into crank-synchronous cycles for the sim's sound.
+"""Cut the real engine into crank-synchronous cycles. The sim now plays
+build_tables.py's bank; this one supplies its idle.
 
     python build_bank.py <sweep.wav> <idle.wav> --sweep 6.45 16.95 --idle 4.3 6.6 \
-        [--match a.wav:t0:t1 ...] -o ../../data/engine-cycles.bin
+        [--match a.wav:t0:t1 ...] -o idle-bank.bin
 
 The sweep is one slow rev from fast idle to the limiter. The crank phase is
 recovered from the firing order (two passes of heterodyne and correct), every
@@ -101,7 +102,7 @@ if __name__ == "__main__":
     # its average cycle up with the bottom of the sweep.
     A, B = np.fft.rfft(ci.mean(0)), np.fft.rfft(cyc[:20].mean(0))
     B[60:] = 0
-    cc = np.fft.irfft(np.conj(A) * B, CYCLE); ci = np.roll(ci, int(np.argmax(cc)), axis=1)
+    cc = np.fft.irfft(np.conj(A) * B, CYCLE); ci = np.roll(ci.ravel(), int(np.argmax(cc))).reshape(ci.shape)   # as one signal, so the joins stay joined
     print("sweep", len(cyc), "cycles", rpm[0].round(), "to", rpm[-1].round(), "| idle", len(ci), ri.mean().round())
     allc, allr = np.vstack([ci, cyc]), np.r_[ri, rpm]
     order = np.r_[np.arange(len(ci)), len(ci) + np.arange(len(cyc))]

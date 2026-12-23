@@ -527,6 +527,7 @@ export class EngineAudio {
         throttle: shifting ? 0 : (s.throttlePlate ?? s.throttle),
         torqueNm: shifting ? 0 : (s.torqueNm ?? 0),
         cut,
+        shift: shifting,
         // Closed throttle at speed: the overrun, where a CBR pops.
         overrun: !shifting && (s.throttlePlate ?? s.throttle) < 0.08 && s.rpm > 6000 && s.speed > 6,
       };
