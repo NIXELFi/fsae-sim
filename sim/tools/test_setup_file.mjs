@@ -170,7 +170,7 @@ section("a run's times only count on the car the team actually has");
 {
   const { SDM26 } = await import("../src/vehicle/params.js");
   const { flattenParams, AS_SHIPPED, writeParam } = await import("../src/vehicle/paramMeta.js");
-  const { modelChanges, timeCounts, carSnapshot, SETUP_LEGAL_PATHS, CAMERA_PATHS } = await import("../src/vehicle/setupFile.js");
+  const { modelChanges, timeCounts, carSnapshot, SETUP_LEGAL_PATHS, CAMERA_PATHS, FOUR_WHEEL_OPTION_PATHS } = await import("../src/vehicle/setupFile.js");
 
   ok("the car snapshot carries EVERY number in the model, not just the sliders",
     Object.keys(carSnapshot()).length === Object.keys(flattenParams()).length
@@ -212,6 +212,20 @@ section("a run's times only count on the car the team actually has");
       changes.map((c) => c.path).join(", "));
     SDM26[path] = before;
   }
+  // The 4-wheel's options: off as shipped, a lap with one on does not count
+  // on the 4-wheel, and the bicycle (which never sees them) is unaffected.
+  ok("the 4-wheel options ship off", AS_SHIPPED["dt.netDiffTorque"] === 0 && AS_SHIPPED["dt.longGripScale"] === 1);
+  for (const [path, value] of [["dt.netDiffTorque", 1], ["dt.longGripScale", 1.1]]) {
+    ok(`${path} is on the settings sheet`, SETUP_PATHS.includes(path) && FOUR_WHEEL_OPTION_PATHS.includes(path));
+    writeParam(path, value);
+    writeParam("vehicleModel", 3);
+    ok(`${path} stops a 4-wheel time counting`, !timeCounts() && modelChanges().some((c) => c.path === path));
+    writeParam("vehicleModel", 2);
+    ok(`${path} leaves a bicycle time alone`, timeCounts(), modelChanges().map((c) => c.path).join(", "));
+    writeParam(path, AS_SHIPPED[path]);
+    writeParam("vehicleModel", AS_SHIPPED.vehicleModel);
+  }
+
   // An array, one entry deep: a single taller gear is a different car.
   const gears = SDM26.gearRatios.slice();
   SDM26.gearRatios[0] = 3.1;

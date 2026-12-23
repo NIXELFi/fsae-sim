@@ -113,6 +113,12 @@ pub struct SuspensionParams {
     /// double track carries the fixed nominal ClA / CdA / front share exactly
     /// as the bicycle does.
     pub aero_map: AeroRideMap,
+    /// Option, off as shipped: the LSD's ramps see the torque left after the
+    /// engine and gearbox inertia took theirs. That inertia sits upstream of
+    /// the diff, so under braking it pushes back against the engine braking
+    /// and unloads the clutch pack. Off, the ramps see the engine's torque
+    /// alone and the diff stays too locked on the brakes.
+    pub net_diff_torque: bool,
 }
 
 /// The 2026 full-car CFD ride-height map ('Ride Height Data (BW)', Drive
@@ -245,6 +251,7 @@ impl SuspensionParams {
             front_grip_scale: 1.08,
             rear_grip_scale: 1.00,
             aero_map: AeroRideMap::sdm26(),
+            net_diff_torque: false,
         }
     }
 }

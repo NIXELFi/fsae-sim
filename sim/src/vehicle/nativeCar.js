@@ -187,6 +187,7 @@ export class NativeCar {
       dtAeroRideMap: p.dt?.aeroRideMap,
       dtDampingJounce: p.dt?.dampingJounce, dtDampingRebound: p.dt?.dampingRebound,
       dtChassisTorsionNmDeg: p.dt?.chassisTorsionNmDeg,
+      dtNetDiffTorque: p.dt?.netDiffTorque, dtLongGripScale: p.dt?.longGripScale,
       muLat: p.muLat, muLong: p.muLong, tireLoadSensitivity: p.tireLoadSensitivity, relaxLengthM: p.relaxLengthM,
       frontGripFactor: p.frontGripFactor,
       gearRatios: p.gearRatios, primaryReduction: p.primaryReduction, finalDrive: p.finalDrive,

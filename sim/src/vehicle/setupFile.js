@@ -273,6 +273,13 @@ export const SETUP_LEGAL_PATHS = [
 export const CAMERA_PATHS = ["eyeHeightM", "eyeAheadOfCgM", "headLongMPerG", "vibrationScale"];
 
 /**
+ * The 4-wheel's options to try. Model changes like its other knobs, so a
+ * 4-wheel lap with one on does not count -- but the bicycle never sees them,
+ * so leaving one on does not cost a bicycle lap its time.
+ */
+export const FOUR_WHEEL_OPTION_PATHS = ["dt.netDiffTorque", "dt.longGripScale"];
+
+/**
  * The run-to-run setup a lap was driven on: every legal setup item and the
  * vehicle model, as numbers. Small on purpose -- it rides with each lap and
  * with the run's shared stats, so a leaderboard can show exactly what a time
@@ -314,6 +321,7 @@ export function lapSetup(read) {
 export function modelChanges(values = null) {
   const now = values ?? flattenParams();
   const legal = new Set([...SETUP_LEGAL_PATHS, ...CAMERA_PATHS]);
+  if (now.vehicleModel !== 3) for (const path of FOUR_WHEEL_OPTION_PATHS) legal.add(path);
   const out = [];
   for (const path of Object.keys(AS_SHIPPED)) {
     if (legal.has(path)) continue;

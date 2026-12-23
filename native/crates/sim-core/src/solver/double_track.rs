@@ -137,6 +137,9 @@ pub struct DoubleTrackSolver {
     zu: [f64; 4],
     zu_rate: [f64; 4],
     t_lock_last: f64,
+    /// Mean rear wheel acceleration of the last substep (rad/s^2), for
+    /// `SuspensionParams::net_diff_torque`.
+    dw_rear_prev: f64,
     tel: Telemetry,
 }
 
@@ -225,6 +228,7 @@ impl DoubleTrackSolver {
             zu: [0.0; 4],
             zu_rate: [0.0; 4],
             t_lock_last: 0.0,
+            dw_rear_prev: 0.0,
             tel: Telemetry::default(),
         }
     }
@@ -381,6 +385,7 @@ impl Solver for DoubleTrackSolver {
             self.heave = zf - pa * self.pitch;
         }
         self.t_lock_last = 0.0;
+        self.dw_rear_prev = 0.0;
         self.tel = Telemetry::default();
         // Keep the caller's gear through a rolling reset (see bicycle.rs).
         self.c.powertrain.reset();
@@ -733,8 +738,11 @@ impl DoubleTrackSolver {
         // brakes as friction through the coupled pair.
         let dfp = &p.diff;
         let t_in = drive.wheel_torque_nm;
-        let lock_frac = if t_in >= 0.0 { dfp.power_lock } else { dfp.coast_lock };
-        let t_cap = lock_frac * t_in.abs() + dfp.preload_nm;
+        // What loads the ramps: as shipped the engine's torque; with the option
+        // on, less what spins the engine and gearbox up (or down).
+        let t_ramp = if p.suspension.net_diff_torque { t_in - drive.added_wheel_inertia * self.dw_rear_prev } else { t_in };
+        let lock_frac = if t_ramp >= 0.0 { dfp.power_lock } else { dfp.coast_lock };
+        let t_cap = lock_frac * t_ramp.abs() + dfp.preload_nm;
         let d_w_rear = self.w[RR] - self.w[RL];
         let q = 0.25 * drive.added_wheel_inertia;
         let i_l = p.wheel_inertia_rear_kg_m2 + stiff[RL];
@@ -758,6 +766,7 @@ impl DoubleTrackSolver {
         let (p_l, p_r) = (p_l_free - tb_rl, p_r_free - tb_rr);
         dw[RL] = (p_l * (i_r + q) - q * p_r) / det;
         dw[RR] = (p_r * (i_l + q) - q * p_l) / det;
+        self.dw_rear_prev = 0.5 * (dw[RL] + dw[RR]);
 
         // ---- the body on its springs ----------------------------------------
         // Roll about the roll axis: the sprung mass's inertial moment through

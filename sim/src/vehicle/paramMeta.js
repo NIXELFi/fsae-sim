@@ -170,6 +170,14 @@ export function parameterGroups() {
         "Physical test, 960 (target 1300, FEA 1482). In series between the axles' roll springs: it pulls the lateral load-transfer split toward the mass split, so front roll stiffness moves the balance less than a rigid frame says. Does not change total roll stiffness.",
         { path: "dt.chassisTorsionNmDeg", min: 200, max: 20000, step: 10 }),
     ]),
+    rows("4-wheel β options to try (model 3 only)", [
+      p("Diff unlocks under braking", v.dt.netDiffTorque, "", "estimate",
+        "1 = on, 0 = as shipped. The diff's ramps see the torque left after slowing the engine and gearbox, as the real clutch pack does. The car turns in more on the brakes. Times do not count with it on.",
+        { path: "dt.netDiffTorque", min: 0, max: 1, step: 1 }),
+      p("Drive and brake grip", v.dt.longGripScale, "x", "estimate",
+        "1 = as shipped (peak longitudinal mu 1.5). Try 1.1 (1.65): more throttle before the rears let go, and later braking. Tyre data on the same compound in another size points to 0.95-1.27. Times do not count away from 1.",
+        { path: "dt.longGripScale", min: 0.9, max: 1.3, step: 0.01 }),
+    ]),
     rows("Mass & geometry", [
       p("Total mass", v.massKg, "kg", "team", "199 kg car (confirmed by Nick) + 68 kg driver.", { path: "massKg", min: 180, max: 400, step: 0.5 }),
       p("Front weight distribution", v.weightDistFront * 100, "%", "team", "With driver aboard.", { path: "weightDistFront", min: 38, max: 62, step: 0.1, factor: 100 }),

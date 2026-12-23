@@ -480,6 +480,10 @@ pub struct ParamSet {
     pub dt_damping_jounce: Option<f64>,
     pub dt_damping_rebound: Option<f64>,
     pub dt_chassis_torsion_nm_deg: Option<f64>,
+    /// Option: the diff's ramps see the net torque (>= 0.5 = on).
+    pub dt_net_diff_torque: Option<f64>,
+    /// Option: the tyre's `mu_long` times this, on the double track only.
+    pub dt_long_grip_scale: Option<f64>,
     pub rack_efficiency: Option<f64>,
     /// `SteeringParams::feel_scale` (`steering.feelScale` in params.js).
     pub steer_feel_scale: Option<f64>,
@@ -1354,6 +1358,7 @@ impl Loop {
                 if let Some(x) = p.dt_damping_jounce { s.damping_jounce = x; }
                 if let Some(x) = p.dt_damping_rebound { s.damping_rebound = x; }
                 if let Some(x) = p.dt_chassis_torsion_nm_deg { s.chassis_torsion_nm_deg = x; }
+                if let Some(x) = p.dt_net_diff_torque { s.net_diff_torque = x >= 0.5; }
             }
             if p.torque_ratio.is_some() { v.steering.torque_ratio = p.torque_ratio; }
         }
@@ -1361,9 +1366,16 @@ impl Loop {
         // here. It is a property of the tyre fit, not of the car: re-centring
         // it on mass * g / 4 at every edit meant a heavier car lost none of
         // the grip load sensitivity says it should.
+        // Both models use this tyre, so the 4-wheel's own drive/brake grip is
+        // applied here, by model. The bicycle always gets `mu_long` as sent.
+        let long_scale = if self.car.fidelity() == Fidelity::DoubleTrack {
+            p.dt_long_grip_scale.filter(|x| x.is_finite() && *x > 0.0).unwrap_or(1.0)
+        } else {
+            1.0
+        };
         if let Some(t) = self.car.tyre_mut().as_any_mut().and_then(|a| a.downcast_mut::<MagicFormulaTyre>()) {
             if let Some(x) = p.mu_lat { t.mu_y = x; }
-            if let Some(x) = p.mu_long { t.mu_x = x; }
+            if let Some(x) = p.mu_long { t.mu_x = x * long_scale; }
             if let Some(x) = p.tire_load_sensitivity { t.load_sensitivity = x; }
             if let Some(x) = p.relax_length_m { t.relaxation_m = x; }
         }
@@ -2435,6 +2447,35 @@ mod tests {
         // A NaN or non-positive mass in a parameter push is refused.
         lp.apply_params(&ParamSet { mass_kg: Some(f64::NAN), izz_kg_m2: Some(0.0), crr: Some(f64::NAN), ..Default::default() });
         assert!(lp.car.params().mass_kg > 100.0 && lp.car.params().izz_kg_m2 > 1.0 && lp.car.params().crr.is_finite());
+    }
+
+    /// The 4-wheel's options reach the 4-wheel, come off again, and never
+    /// reach the bicycle -- whichever way the model is switched.
+    #[test]
+    fn four_wheel_options_stay_on_the_four_wheel() {
+        fn mu_x(lp: &mut Loop) -> f64 {
+            lp.car.tyre_mut().as_any_mut().and_then(|a| a.downcast_mut::<MagicFormulaTyre>()).unwrap().mu_x
+        }
+        let send = |lp: &mut Loop, model: f64, diff: f64, scale: f64| {
+            lp.apply_params(&ParamSet {
+                vehicle_model: Some(model), mu_long: Some(1.5),
+                dt_net_diff_torque: Some(diff), dt_long_grip_scale: Some(scale),
+                ..Default::default()
+            });
+        };
+        let mut lp = test_loop();
+        send(&mut lp, 3.0, 0.0, 1.0);
+        assert!(mu_x(&mut lp) == 1.5 && !lp.car.params().suspension.net_diff_torque, "off is not the shipped car");
+        send(&mut lp, 3.0, 1.0, 1.1);
+        assert!((mu_x(&mut lp) - 1.65).abs() < 1e-12 && lp.car.params().suspension.net_diff_torque);
+        send(&mut lp, 2.0, 1.0, 1.1);
+        assert_eq!(mu_x(&mut lp), 1.5, "the bicycle picked up the 4-wheel's grip");
+        send(&mut lp, 3.0, 1.0, 1.1);
+        assert!((mu_x(&mut lp) - 1.65).abs() < 1e-12, "lost on the way back");
+        send(&mut lp, 3.0, 0.0, 1.0);
+        assert!(mu_x(&mut lp) == 1.5 && !lp.car.params().suspension.net_diff_torque, "did not switch off");
+        send(&mut lp, 3.0, f64::NAN, f64::NAN);
+        assert!(mu_x(&mut lp) == 1.5 && !lp.car.params().suspension.net_diff_torque, "a NaN got through");
     }
 
     /// What a stationary (or crawling) car sends the motor for five seconds

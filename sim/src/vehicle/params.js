@@ -404,6 +404,12 @@ export const SDM26 = {
     dampingRebound: 0.80,
     /** Chassis torsional stiffness, N.m/deg (OVDR sec. 2, physical test). */
     chassisTorsionNmDeg: 960,
+    /** Option: 1 = the diff's ramps see the torque left after the engine and
+     *  gearbox inertia took theirs. 0 = as shipped. */
+    netDiffTorque: 0,
+    /** Option: drive and brake grip on the 4-wheel only, times `muLong`.
+     *  1 = as shipped (1.5); 1.1 = 1.65. */
+    longGripScale: 1,
   },
 
   diff: {
