@@ -16,6 +16,15 @@ import {
   singleCylinder450,
   DEFAULT_AUDIO_CONFIG,
 } from "./engineAudio.js";
+import { RecordedEngine, parseBank } from "./recordedEngine.js";
+
+/**
+ * The recording against the physical model. `gain` puts the two at the same
+ * loudness at full load; `under` is how much of the model stays beneath it:
+ * more on a closed throttle and in a cut, where the pops and the cut cylinders
+ * are the model's, and more in the cockpit, where the intake is.
+ */
+export const RECORDED = { gain: 0.33, under: 0.28, underClosed: 0.8, cockpit: 0.17 };
 
 const ENGINES = {
   "cbr600rr-sdm26": cbr600rrSdm26,
@@ -38,6 +47,9 @@ class EngineProcessor extends AudioWorkletProcessor {
       ...(opts.config || {}),
     });
 
+    const bank = opts.bank ? parseBank(opts.bank) : null;
+    this.recorded = bank ? new RecordedEngine(bank, sampleRate) : null;
+    this.under = RECORDED.underClosed;
     this.silent = false;
     this.gain = 1;
 
@@ -90,7 +102,14 @@ class EngineProcessor extends AudioWorkletProcessor {
         this.engine.setOperatingPoint(m.rpm, m.throttle, m.torqueNm, !!m.cut, !!m.overrun);
       }
     }
+    const crank = this.engine.crankDeg, level = this.engine.level;
     this.engine.render(channel);
+    if (this.recorded) {
+      const op = this.engine.op, open = op.cut ? 0.4 : Math.min(1, op.throttle * 2);
+      const to = RECORDED.underClosed + (RECORDED.under - RECORDED.underClosed) * open + (this.engine.config.cabin === "cockpit" ? RECORDED.cockpit : 0);
+      this.under += (to - this.under) * 0.12;
+      this.recorded.mix(channel, op, crank, level, this.engine.level, this.under, RECORDED.gain);
+    }
 
     if (this.gain !== 1) {
       for (let i = 0; i < channel.length; i++) channel[i] *= this.gain;

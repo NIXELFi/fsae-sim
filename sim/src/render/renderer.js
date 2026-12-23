@@ -1220,7 +1220,9 @@ void main() {
     rough = 0.95;
     base *= 0.94 + 0.10 * grime;
   }
-  float sh = farShadowAt(vWorld, n);
+  // Thin cloth would shade itself in teeth a shadow texel wide: look for what
+  // stands between it and the sun from clear of its own canopy.
+  float sh = farShadowAt(kind == 8 ? vWorld + uSun * 1.7 : vWorld, n);
   vec3 c = shade(toLinear(base), n, vWorld, sh, rough, 0.0, 0.0);
   // Cloth lets the sun through: a tent roof glows from inside.
   if (kind == 8) c += toLinear(base) * uSunCol * max(-dot(n, uSun), 0.0) * 0.35 * sh;

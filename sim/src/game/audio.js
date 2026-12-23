@@ -322,12 +322,17 @@ export class EngineAudio {
       return;
     }
     try {
-      await ctx.audioWorklet.addModule("./src/audio/engineWorklet.js");
+      // The recorded engine is an extra: without it the physical model plays alone.
+      const [bank] = await Promise.all([
+        fetch("./data/engine-cycles.bin").then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
+        ctx.audioWorklet.addModule("./src/audio/engineWorklet.js"),
+      ]);
+      this.usingRecording = !!bank;
       const node = new AudioWorkletNode(ctx, "engine-processor", {
         numberOfInputs: 0,
         numberOfOutputs: 1,
         outputChannelCount: [1],
-        processorOptions: { engine: "cbr600rr-sdm26" },
+        processorOptions: { engine: "cbr600rr-sdm26", bank },
       });
       this.modelGain = ctx.createGain();
       this.modelGain.gain.value = this.mix.engine * ENGINE_MODEL_TRIM;
@@ -385,7 +390,7 @@ export class EngineAudio {
   /** What the engine note is currently being produced by. For the HUD. */
   engineSource() {
     if (!this.ready) return "off";
-    return this.usingModel ? "physical model" : "oscillator fallback";
+    return this.usingModel ? (this.usingRecording ? "recorded engine" : "physical model") : "oscillator fallback";
   }
 
   /**

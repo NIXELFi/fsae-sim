@@ -142,22 +142,33 @@ function tent(o, x, y, a, col, rand) {
 function trailer(o, x, y, a, col, rand) {
   const L = 5.6 + rand() * 1.8, w = 1.22, h = 2.55;
   o.at(x, y, a);
-  o.box(-L / 2, -w, 0.42, L / 2, w, h, col, CLAD);
+  // The shell, with nothing laid on anything: a stripe or a doorway drawn a
+  // few centimetres off a wall fights it for the depth buffer across the lot.
+  const str = TENTS[Math.floor(rand() * TENTS.length)], open = rand() < 0.5, L2 = L / 2, deep = open ? 1.1 : 0, P = (u, v, z) => o.P(u, v, z);
+  for (const [z0, z1, c, m] of [[0.42, 0.86, col, CLAD], [0.86, 1.16, str, PLAIN], [1.16, h, col, CLAD]]) {
+    o.quad(P(-L2, -w, z0), P(L2, -w, z0), P(L2, -w, z1), P(-L2, -w, z1), c, m);
+    o.quad(P(L2, w, z0), P(-L2, w, z0), P(-L2, w, z1), P(L2, w, z1), c, m);
+  }
+  o.quad(P(-L2, -w, h), P(L2, -w, h), P(L2, w, h), P(-L2, w, h), col, CLAD);
+  o.quad(P(-L2, w, 0.42), P(L2, w, 0.42), P(L2, -w, 0.42), P(-L2, -w, 0.42), TYRE);
+  if (open) {
+    // The ramp door down: the ramp, a frame, and a dark inside with depth.
+    const D = [0.05, 0.05, 0.06], a = w - 0.12, z1 = h - 0.15, z0 = 0.46, u = -L2 + deep;
+    for (const [v0, v1, y0, y1] of [[-w, -a, 0.42, h], [a, w, 0.42, h], [-a, a, z1, h]]) o.quad(P(-L2, v1, y0), P(-L2, v0, y0), P(-L2, v0, y1), P(-L2, v1, y1), WHITE);
+    o.quad(P(u, a, z0), P(u, -a, z0), P(u, -a, z1), P(u, a, z1), D);
+    o.quad(P(-L2, -a, z0), P(u, -a, z0), P(u, -a, z1), P(-L2, -a, z1), D); o.quad(P(u, a, z0), P(-L2, a, z0), P(-L2, a, z1), P(u, a, z1), D);
+    o.quad(P(-L2, a, z1), P(-L2, -a, z1), P(u, -a, z1), P(u, a, z1), D); o.quad(P(-L2, -a, z0), P(-L2, a, z0), P(u, a, z0), P(u, -a, z0), [0.20, 0.19, 0.18]);
+    o.quad(P(-L2 - 0.03, -w + 0.1, 0.44), P(-L2 - 0.03, w - 0.1, 0.44), P(-L2 - 2.0, w - 0.1, 0.03), P(-L2 - 2.0, -w + 0.1, 0.03), [0.42, 0.42, 0.42]);
+  } else o.quad(P(-L2, w, 0.42), P(-L2, -w, 0.42), P(-L2, -w, h), P(-L2, w, h), col, CLAD);
   // The V nose, the tongue, a stripe, the side door and the wheels.
   o.quad(o.P(L / 2, -w, 0.42), o.P(L / 2 + 0.7, 0, 0.42), o.P(L / 2 + 0.7, 0, h - 0.1), o.P(L / 2, -w, h), col, CLAD);
   o.quad(o.P(L / 2 + 0.7, 0, 0.42), o.P(L / 2, w, 0.42), o.P(L / 2, w, h), o.P(L / 2 + 0.7, 0, h - 0.1), col, CLAD);
   o.box(L / 2, -0.06, 0.40, L / 2 + 1.7, 0.06, 0.50, TYRE);
   o.box(-L / 2 - 0.02, -w - 0.03, h, L / 2 + 0.02, w + 0.03, h + 0.05, METAL);
   for (const u of [-L / 4, L / 4]) o.box(u - 0.2, -0.2, h + 0.05, u + 0.2, 0.2, h + 0.17, WHITE);
-  for (const v of [-w - 0.02, w - 0.03]) for (const u of [-L / 2 - 0.02, L / 2 - 0.05]) o.box(u, v, 0.42, u + 0.07, v + 0.05, h, METAL);
-  // The ramp door, down on half of them.
-  if (rand() < 0.5) { o.quad(o.P(-L / 2 - 0.03, -w + 0.1, 0.44), o.P(-L / 2 - 0.03, w - 0.1, 0.44), o.P(-L / 2 - 2.0, w - 0.1, 0.03), o.P(-L / 2 - 2.0, -w + 0.1, 0.03), [0.42, 0.42, 0.42]); o.quad(o.P(-L / 2 - 0.05, w - 0.12, 0.5), o.P(-L / 2 - 0.05, -w + 0.12, 0.5), o.P(-L / 2 - 0.05, -w + 0.12, h - 0.15), o.P(-L / 2 - 0.05, w - 0.12, h - 0.15), [0.05, 0.05, 0.06]); }
-  const str = TENTS[Math.floor(rand() * TENTS.length)];
   for (const s of [-1, 1]) {
-    const v = s * (w + 0.045);
-    o.quad(o.P(-L / 2, v, 0.86), o.P(L / 2, v, 0.86), o.P(L / 2, v, 1.16), o.P(-L / 2, v, 1.16), str);
     o.box(-1.36, s > 0 ? w : -w - 0.10, 0.70, 0.26, s > 0 ? w + 0.10 : -w, 0.76, METAL);
-    o.box(L / 2 - 1.5, s > 0 ? w : -w - 0.05, 0.55, L / 2 - 0.75, s > 0 ? w + 0.05 : -w, 2.25, WHITE);
+    o.box(L / 2 - 1.5, s > 0 ? w : -w - 0.10, 0.55, L / 2 - 0.75, s > 0 ? w + 0.10 : -w, 2.25, WHITE);
     for (const u of [-0.95, -0.15]) { o.tube(u, s > 0 ? w - 0.16 : -w - 0.03, 0.34, 0.34, 0.34, 0.19, TYRE, 12, true); o.tube(u, s > 0 ? w + 0.02 : -w - 0.045, 0.34, 0.17, 0.17, 0.03, METAL, 8, true); }
   }
 }
@@ -252,7 +263,7 @@ export function buildPaddock(track, open, ground, rand, lite = false) {
       if (!free(x, y, 3)) continue;
       claim(x, y, 6);
       const face = h - side * Math.PI / 2;
-      tent(o, x, y, face, TENTS[0], rand); tent(o, x + Math.cos(h) * 3.2, y + Math.sin(h) * 3.2, face, TENTS[1], rand); stats.tents += 2;
+      tent(o, x, y, face, TENTS[0], rand); tent(o, x + Math.cos(h) * 3.4, y + Math.sin(h) * 3.4, face, TENTS[1], rand); stats.tents += 2;
       for (let k = 0; k < 6; k++) { person(o, x + Math.cos(h) * (k * 1.3 - 2.5) + Math.cos(face) * (1.9 + rand()), y + Math.sin(h) * (k * 1.3 - 2.5) + Math.sin(face) * (1.9 + rand()), face + (rand() - 0.5), rand, k < 2 ? { vest: HIVIS } : { shirt: pick(SHIRTS) }); stats.people++; }
       for (let k = 0; k < 4; k++) { const d = 7 + k * 4.5; if (near(x + Math.cos(h) * d, y + Math.sin(h) * d) > CLEAR_M) feather(o, x + Math.cos(h) * d, y + Math.sin(h) * d, h, TENTS[k % 2]); }
       break;
@@ -302,7 +313,7 @@ export function buildPaddock(track, open, ground, rand, lite = false) {
           person(o, bx + c * (2.7 + du) - s * dv, by + s * (2.7 + du) + c * dv, a - Math.sign(dv) * Math.PI / 2, rand, { pose, shirt: col }); stats.people++;
         }
       }
-      if (rand() < 0.45) { tent(o, bx + c * 5.7, by + s * 5.7, a, col, rand); stats.tents++; }
+      if (rand() < 0.45) { tent(o, bx + c * 6.0, by + s * 6.0, a, col, rand); stats.tents++; }
       if (rand() < 0.75) { trailer(o, bx - c * 2.9, by - s * 2.9, a + Math.PI, rand() < 0.7 ? WHITE : [0.20, 0.21, 0.23], rand); stats.trailers++; }
       else truck(o, bx - c * 2.4, by - s * 2.4, a + Math.PI, rand);
       if (rand() < 0.35) feather(o, bx + c * 4.4 - s * 2.2, by + s * 4.4 + c * 2.2, a + 1.57, col);

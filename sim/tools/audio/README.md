@@ -29,6 +29,7 @@ Run everything from this folder (`sim/tools/audio`).
 | Compare real vs sim | `python compare.py out/real.wav out/sim.wav --real-rpm-min 4000 --real-rpm-max 15000` | `out/compare_*/` |
 | Real launch/accel clip, start to finish | `python accel_ab.py clip.MOV` | `out/<clip>_ab/` (listening files, video with sim audio), then run the printed `compare.py` command |
 | Prove the tooling | `python validate.py` | `out/validation/`, exits 1 on any failure |
+| Rebuild the recorded engine | `python build_bank.py sweep.wav idle.wav --sweep t0 t1 --sweep-rpm t:rpm ... --idle t0 t1 --match clip.wav:t0:t1 ...` | `sim/data/engine-cycles.bin`, played by `src/audio/recordedEngine.js` over the model; check with `node ../test_recorded_engine.mjs` |
 | Score a model change against a clip | `python score_ab.py out/<clip>_ab [--overrides tweak.json] [--t-max 2.4]` | one JSON line: per-order sim-minus-real, slope, centroid |
 
 ## What each step does
