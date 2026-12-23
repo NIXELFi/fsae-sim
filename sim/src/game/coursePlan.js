@@ -1,8 +1,6 @@
 // Plan view of the selected course for the launch screen: centreline, cones,
 // start gate and the direction of travel. Drawn once per course change.
 
-const GOLD = "#FFC627";
-
 /** Fit a track's plan into w by h: returns the point transform and its scale. */
 function fit(track, w, h, pad) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -36,22 +34,5 @@ export function drawCourseIcon(canvas, track) {
   if (!track?.center?.length) return;
   const { ctx, w, h } = surface(canvas), { P } = fit(track, w, h, 3);
   trace(ctx, track, P);
-  ctx.strokeStyle = "#161616"; ctx.lineWidth = 2.5; ctx.stroke();
-}
-
-/** The selected course over the sky: white line, dark edge, gold start. */
-export function drawCoursePlan(canvas, track) {
-  const { ctx, w, h } = surface(canvas);
-  if (!track?.center?.length) return;
-  const { P } = fit(track, w, h, 14);
-  trace(ctx, track, P);
-  ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = 9; ctx.stroke();
-  ctx.strokeStyle = "#fff"; ctx.lineWidth = 5; ctx.stroke();
-  const [sx, sy] = P(track.center[0][0], track.center[0][1]);
-  ctx.save();
-  ctx.translate(sx, sy); ctx.rotate(-(track.heading?.[0] ?? 0));
-  ctx.fillStyle = GOLD; ctx.strokeStyle = "#161616"; ctx.lineWidth = 2.5;
-  ctx.beginPath(); ctx.moveTo(13, 0); ctx.lineTo(-8, 9); ctx.lineTo(-8, -9); ctx.closePath();
-  ctx.stroke(); ctx.fill();
-  ctx.restore();
+  ctx.strokeStyle = "#CFC7C0"; ctx.lineWidth = 2; ctx.stroke();
 }

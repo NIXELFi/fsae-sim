@@ -217,7 +217,7 @@ export class ControlsPanel {
       const v = s.read(id, item.path);
       slider.value = v;
       number.value = v;
-      value.textContent = `${v}${item.unit || ""}`;
+      value.textContent = (item.unit || "").trim();
       wrap.classList.toggle("changed", s.isOverridden(id, item.path));
     };
 

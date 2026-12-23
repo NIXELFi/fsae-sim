@@ -85,7 +85,7 @@ export class AudioPanel {
       const v = this.audio.mix[name];
       slider.value = v;
       number.value = Math.round(v * 100);
-      value.textContent = `${Math.round(v * 100)}%`;
+      value.textContent = "%";
       wrap.classList.toggle("changed", Math.abs(v - DEFAULT_MIX[name]) > 1e-6);
     };
 

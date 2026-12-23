@@ -43,7 +43,7 @@ import { serializeSetup, parseSetup, applySetup, setupFilename, diffSetup, model
 import { SetupAdjuster, ADJUSTABLE_PATHS, formatSetupValue } from "./vehicle/setupAdjust.js";
 import { applySlot, nextSlot, markEdited, saveSlot, loadSlots } from "./game/setupSlots.js";
 import { renderSetupCard, syncSetupCard } from "./game/setupCard.js";
-import { drawCoursePlan, drawCourseIcon } from "./game/coursePlan.js";
+import { drawCourseIcon } from "./game/coursePlan.js";
 import { Recorder, datumFor } from "./game/recorder.js";
 
 /** Below this many samples the driver never really started, so a dropped
@@ -2101,7 +2101,7 @@ class Game {
     if (manifest.track && manifest.track !== this.trackId) {
       selectTrackInMenu(this.dom, manifest.track);
       await this.load(manifest.track);
-      drawCoursePlan(this.dom.coursePlan, this.track);
+      this.onCourseShown?.(this.track);
     }
     const replay = new Replay(manifest, parseTelemetry(telemetry));
     if (!replay.rows) throw new Error("that run has no telemetry in it");
@@ -2815,7 +2815,7 @@ class Game {
         const d = dev(action);
         return [d, k].filter(Boolean).map((x) => `<kbd>${esc(x)}</kbd>`).join(" or ") || "<kbd>-</kbd>";
       };
-      menuHint.innerHTML = `Drag to look around the car. In the car, ${either("pause")} pauses and ${either("home")} comes back here.`;
+      menuHint.innerHTML = `${either("pause")} pauses, ${either("home")} comes back here`;
     }
   }
 
@@ -3052,9 +3052,8 @@ function loadRecordPref() {
 function layoutMenu() {
   if (!game || dom.menu.hidden) return;
   const sheet = document.querySelector(".sheet").getBoundingClientRect();
-  const strip = document.querySelector(".session").getBoundingClientRect();
   game.menuInset.left = Math.min(0.8, Math.max(0, sheet.right / innerWidth));
-  game.menuInset.bottom = Math.min(0.5, Math.max(0, 1 - strip.top / innerHeight));
+  game.menuInset.bottom = 0;
 }
 
 /**
@@ -3069,7 +3068,7 @@ function renderCourses() {
     const b = document.createElement("button");
     b.type = "button"; b.className = "course"; b.dataset.course = o.value;
     b.setAttribute("role", "radio");
-    b.innerHTML = `<span><b>${escHtml(o.textContent)}</b><small>${escHtml(o.dataset.sub ?? "")}</small></span><canvas aria-hidden="true"></canvas>`;
+    b.innerHTML = `<canvas aria-hidden="true"></canvas><b>${escHtml(o.textContent)}</b><small>${escHtml(o.dataset.sub ?? "")}</small>`;
     b.addEventListener("click", () => {
       if (dom.trackSel.value === o.value && game?.track) return;
       dom.trackSel.value = o.value;
@@ -3130,8 +3129,12 @@ function wireTabs() {
  * Called after anything that changes it -- course load, an aid toggle, a
  * parameter edit, a control-profile change.
  */
+/** Set at boot: the physics switches follow the parameter, whoever moved it. */
+let refreshModelSwitches = () => {};
+
 function updateSession() {
   if (!game) return;
+  refreshModelSwitches();
   const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
   const t = game.track;
@@ -3144,7 +3147,8 @@ function updateSession() {
 
   let changed = 0;
   for (const path of Object.keys(PARAM_DEFAULTS)) {
-    if (Math.abs(readParam(path) - PARAM_DEFAULTS[path]) > 1e-12) changed++;
+    // The physics model has its own switch; it is not a change to the car.
+    if (path !== "vehicleModel" && Math.abs(readParam(path) - PARAM_DEFAULTS[path]) > 1e-12) changed++;
   }
   const pt = game.powertrain;
   const engine = pt ? `${pt.peakPower.powerKW.toFixed(0)} kW at ${pt.peakPower.rpm} rpm` : "";
@@ -3162,14 +3166,14 @@ function updateSession() {
     : `<b>None</b>`;
   if (dom.carBadge) dom.carBadge.textContent = aids.length ? String(aids.length) : "";
 
-  if (game.etc) {
+  if (game.etc && dom.sEtc) {
     const d = game.etc.describe();
     const name = game.etc.name === "custom" ? "Custom" : game.etc.name[0].toUpperCase() + game.etc.name.slice(1);
     dom.sEtc.innerHTML = `<b>${esc(name)}</b><small>${d.plateAtFullPedal}% at full pedal</small>`;
   }
 
   const profile = game.input?.settings?.active?.();
-  if (profile) dom.sControls.innerHTML = `<b>${esc(profile.label)}</b>`;
+  if (profile) dom.sControls.innerHTML = `<b>${esc(profile.label.replace(/^Controller - /, ""))}</b>`;
 
   // What the live delta is measured against, and the archive's best on this
   // course when it is nothing yet -- the number worth chasing.
@@ -3194,17 +3198,10 @@ function updateSession() {
     }
     game.syncDriverUi?.();
   }
+  // Recording is only worth a line here when it has gone wrong.
   if (dom.sRecording) {
-    if (!game.recording) {
-      dom.sRecording.innerHTML = `<b>Off</b>`;
-    } else if (game.saveError) {
-      dom.sRecording.innerHTML = `<b class="changed">could not save</b><small>${esc(game.saveError)}</small>`;
-    } else if (game.lastSavedRun) {
-      const best = game.lastSavedRun.stats?.bestLapS;
-      dom.sRecording.innerHTML = `<b>On</b><small>last run saved${best != null ? `, best ${fmt(best)}` : ""}</small>`;
-    } else {
-      dom.sRecording.innerHTML = `<b>On</b><small>full telemetry</small>`;
-    }
+    dom.sRecording.closest(".fact").hidden = !game.saveError;
+    dom.sRecording.innerHTML = game.saveError ? `<b class="uncounted">${esc(game.saveError)}</b>` : "";
   }
 }
 
@@ -3698,6 +3695,42 @@ async function boot() {
     if (path === "eyeHeightM") return onEye(dom.stagingSetupCard);
     onParamChange(path); markEdited(); syncAllSetup(dom.stagingSetupCard);
   };
+  // Which physics drives the car, on the launch screen and the Physics tab.
+  const MODEL_NOTES = {
+    2: "The proven model, and the main leaderboard.",
+    3: "Body roll and four separate wheels. Its own leaderboard.",
+  };
+  const modelSwitches = () => document.querySelectorAll("[data-model-switch]");
+  const syncModelSwitches = () => {
+    const current = isDesktop ? (readParam("vehicleModel") ?? 2) : 2;
+    for (const root of modelSwitches()) {
+      for (const b of root.querySelectorAll("[data-model-pick]")) {
+        const v = Number(b.dataset.modelPick);
+        b.setAttribute("aria-pressed", v === current ? "true" : "false");
+        b.disabled = v === 3 && !isDesktop;
+      }
+      const note = root.querySelector("[data-model-note]");
+      if (note) note.textContent = isDesktop ? MODEL_NOTES[current] : "4-wheel only runs in the app, not in a browser.";
+    }
+  };
+  const wireModelSwitches = () => {
+    for (const root of modelSwitches()) {
+      root.innerHTML = `<span class="seg" role="group" aria-label="Physics model">
+        <button type="button" data-model-pick="2">Bicycle</button><button type="button" data-model-pick="3">4-wheel beta</button></span>
+        <small data-model-note></small>`;
+      for (const b of root.querySelectorAll("[data-model-pick]")) {
+        b.addEventListener("click", () => {
+          writeParam("vehicleModel", Number(b.dataset.modelPick));
+          onParamChange("vehicleModel"); markEdited(); syncAllSetup(null);
+          // Not half a lap on each: a switch starts the run again.
+          if (game?.hasDriven) game.restart();
+          updateSession();
+        });
+      }
+    }
+    syncModelSwitches();
+  };
+  refreshModelSwitches = syncModelSwitches;
   // Car appearance (Car tab): the look only, per machine, the CAD by default.
   // Two switches over one choice: this select, and the LOOK row on the
   // staging card. Either keeps the other in step.
@@ -3756,6 +3789,7 @@ async function boot() {
     updateSession();
   };
   renderSetupCard(dom.setupNow, { onChange: onCardChange, onSlot: onSlot(dom.setupNow) });
+  wireModelSwitches();
   // The staging card, and only it, carries the vehicle-model switch: the
   // last look before the green is where a driver picks what they are about
   // to drive. Desktop only -- the browser build has just the bicycle.
@@ -3855,31 +3889,28 @@ async function boot() {
   }
   dom.loadNote.classList.remove("error");
 
-  const showCourse = (track, curve) => {
+  const showCourse = (track) => {
     // A generated course says what it is made of and what it was built to,
     // because nobody has seen it before -- that is the point of it.
     const gen = track.generated;
-const genRows = gen ? `
+    const genRows = gen ? `
       <div><b>${escHtml(describeGenerated(gen))}</b></div>
       <div><span>About ${fmt(gen.estimate.timeS)} a ${track.closed ? "lap" : "run"}. Type the same seed on another rig for the same course.</span></div>` : "";
     dom.specs.innerHTML = genRows;
     if (dom.courseNote) {
-      const facts = track.kind === "venue"
-        ? `${(track.length / 1000).toFixed(2)} km oval. Nothing here is timed.`
-        : `${track.length.toFixed(0)} m, ${track.cones.length} cones, ${track.width.toFixed(1)} m wide. `;
-      dom.courseNote.textContent = facts + (track.kind === "venue" ? ""
+      dom.courseNote.textContent = (track.kind === "venue" ? ""
         : track.scoring?.kind === "skidpad" ? "Score is the average of the second lap each way. A cone adds 0.125 s. Leaving the course is a DNF."
         : track.scoring?.kind === "accel" ? "A cone adds 2 s. Leaving the course is a DNF."
         : `A cone adds 2 s. Leaving the course voids the ${track.closed ? "lap" : "run"}.`);
     }
-    drawCoursePlan(dom.coursePlan, track);
     if (gen) { const c = document.querySelector(`#courses [data-course="${dom.trackSel.value}"] canvas`); if (c) drawCourseIcon(c, track); }
     // A fresh course is met from the front quarter, wherever the grid points.
     if (dom.menu && !dom.menu.hidden) { game.orbitAngle = -game.car.psi - 0.7; game.orbitAuto = true; }
     syncCourses(); layoutMenu(); updateSession();
   };
   renderCourses();
-  showCourse(track, curve);
+  game.onCourseShown = showCourse;
+  showCourse(track);
   void drawCourseIcons();
 
   dom.loadNote.textContent = "";
@@ -3894,7 +3925,7 @@ const genRows = gen ? `
     try {
       const loaded = await game.load(selectedTrackId(dom));
       if (seq !== loadSeq) return; // a later change won
-      showCourse(loaded.track, loaded.curve);
+      showCourse(loaded.track);
       dom.loadNote.textContent = "";
     } catch (err) {
       if (seq !== loadSeq) return;
@@ -3951,7 +3982,7 @@ const genRows = gen ? `
     game.endRun("window-closed");
     if (rigNative.available()) rigNative.stop();
   });
-  window.addEventListener("resize", () => { if (game?.track) drawCoursePlan(dom.coursePlan, game.track); layoutMenu(); });
+  window.addEventListener("resize", () => { layoutMenu(); });
 
   // Launch-screen zoom and the in-drive card scale, from the window size.
   // See the `--menu-zoom` / `--ui` rules in index.html.
@@ -3965,14 +3996,7 @@ const genRows = gen ? `
   };
   applyUiScale();
   window.addEventListener("resize", applyUiScale);
-  // The strip: each fact opens the place that changes it.
-  const setupPop = document.getElementById("setupPop"), setupBtn = document.getElementById("setupBtn");
-  const showSetup = (on) => {
-    setupPop.hidden = !on; setupBtn.setAttribute("aria-expanded", on ? "true" : "false");
-    try { localStorage.setItem("fsae-sim.setupOpen", on ? "1" : "0"); } catch { /* ignore */ }
-  };
-  setupBtn.addEventListener("click", () => showSetup(setupPop.hidden));
-  try { showSetup(localStorage.getItem("fsae-sim.setupOpen") === "1"); } catch { showSetup(false); }
+  // Each summary row opens the place that changes it.
   for (const b of document.querySelectorAll("[data-go]")) b.addEventListener("click", () => tabs.show(b.dataset.go));
 
   const sync = () => {
@@ -4013,6 +4037,7 @@ const genRows = gen ? `
   for (const box of nameBoxes) {
     box.value = game.driverName;
     box.addEventListener("input", () => {
+      if (game.driverLocked) { box.value = game.driverName; return; }
       game.driverName = box.value.trim().slice(0, 64);
       for (const other of nameBoxes) if (other !== box) other.value = box.value;
       // Typing here IS the rig's own setting, so this one sticks -- and it
@@ -4028,6 +4053,7 @@ const genRows = gen ? `
   game.recentDrivers = loadRecentDrivers();
   const recentSel = document.getElementById("sDriverRecent");
   const setDriver = (name) => {
+    if (game.driverLocked) return;
     game.driverName = String(name).trim().slice(0, 64);
     for (const box of nameBoxes) box.value = game.driverName;
     saveDriver(game.driverName);
@@ -4041,7 +4067,7 @@ const genRows = gen ? `
         .concat(game.recentDrivers.map((d) =>
           `<option value="${escHtml(d.name)}"${d.name === game.driverName ? " selected" : ""}>${escHtml(d.name)} (${agoText(Date.now() - d.at)})</option>`));
       recentSel.innerHTML = opts.join("");
-      recentSel.hidden = !game.recentDrivers.length;
+      recentSel.hidden = !game.recentDrivers.length || !!game.driverLocked;
     }
     const who = game.driverName || "No name yet";
     for (const el of document.querySelectorAll("[data-driving-as]")) {
@@ -4050,6 +4076,18 @@ const genRows = gen ? `
     }
   };
   game.syncDriverUi = syncDriverUi;
+  // Opened from Helios by someone signed in: the name is theirs, not a field.
+  game.lockDriver = (on) => {
+    game.driverLocked = on;
+    for (const box of nameBoxes) {
+      box.value = game.driverName;
+      box.readOnly = on;
+      box.tabIndex = on ? -1 : 0;
+      box.title = on ? "Your Helios name. Sign in as someone else in Helios to change it." : "";
+    }
+    if (recentSel) recentSel.disabled = on;
+    syncDriverUi();
+  };
   recentSel?.addEventListener("change", () => {
     if (recentSel.value) setDriver(recentSel.value);
     syncDriverUi();
@@ -4486,6 +4524,7 @@ const genRows = gen ? `
     }
     if (o.driver) game.driverName = String(o.driver).slice(0, 64);
     if (o.driverId) game.driverId = String(o.driverId).slice(0, 64);
+    if (o.driver) game.lockDriver?.(!!o.driverId);
     if (o.session) game.sessionLabel = String(o.session).slice(0, 96);
     if (o.noRecord != null) game.recording = !o.noRecord;
     // Logging on/off alone (a dev URL with ?norecord=1) is not a launcher
