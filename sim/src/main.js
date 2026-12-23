@@ -901,7 +901,7 @@ class Game {
     if (!place) return;
     // The surfaces are physics (grass is slippery) and go on every preset;
     // the scenery is drawing and goes on Medium and High.
-    track.surface = { site: this.site, place };
+    track.surface = { site: this.site, place, trackId: id };
     // Free roam IS the site (its frame is the site's), so it is always drawn;
     // Low draws it without buildings and trees.
     if (track.freeRoam) track.site = { ...track.surface, lite: this.renderer?.quality?.id === "low" };

@@ -30,11 +30,11 @@ import { SDM26, CAD_EYE_AHEAD_OF_CG_M } from "../vehicle/params.js";
 import { SuspensionRig } from "./suspensionRig.js";
 import { buildVenueMesh } from "./venuemesh.js";
 import { buildEnvironmentMesh } from "./envmesh.js";
-import { buildSiteMeshes, SITE_DROP_M } from "./sitemesh.js";
+import { buildSiteMeshes, packStands, SITE_DROP_M } from "./sitemesh.js";
 import { PRESETS } from "./quality.js";
 import { bakeCockpitPvs, visibleIndex } from "./cockpitPvs.js";
 import { WorldTextures } from "./worldtex.js";
-import { chunked, frustumPlanes, boxVisible } from "./foliage.js";
+import { chunked, packed, splitThin, frustumPlanes, boxVisible } from "./foliage.js";
 
 // Far enough that a cone arrives out of the fog rather than popping in on
 // the endurance straights; the instance buffer holds 4096, plenty.
@@ -1073,13 +1073,24 @@ void main() {
 //   5 glass   6 roof              7 concrete        8 fabric
 // The scenery's: the car's, plus cloth that moves. `aMat.y` is how far along
 // a flag a vertex is, 0 at the pole; the wave runs out from there.
-const SCENE_VS = CAR_VS.replace("uniform mat4 uModel;", "uniform mat4 uModel;\nuniform float uTime;")
+const SCENE_VS = CAR_VS.replace("uniform mat4 uModel;", "uniform mat4 uModel;\nuniform float uTime;\nuniform float uPix;\nuniform vec3 uCam;\nout vec3 vThin;")
   .replace("  vWorld = w.xyz;", `  vec3 wn = mat3(uModel) * aNormal;
+  vThin = vec3(0.0);
   if (aMat.z > 7.5 && aMat.z < 8.5 && aMat.y > 0.0) {
     float ph = uTime * 8.5 - aMat.y * 5.5 + dot(w.xz, vec2(0.7, 1.1));
     w.xyz += wn * (sin(ph) * 0.11 + sin(ph * 1.7 + 1.0) * 0.045) * aMat.y;
     w.y += cos(ph * 0.8) * 0.025 * aMat.y;
     wn = normalize(wn + vec3(wn.z, 0.0, -wn.x) * cos(ph) * 0.55 * aMat.y);
+  }
+  if (aMat.z > 12.5) {
+    // Poles and cables: a strip turned to the eye, wide enough for the
+    // fragment shader to work out how much of each pixel the thing covers.
+    vec3 to = uCam - w.xyz;
+    float m = uPix * length(to), half_ = abs(aMat.x) + m;
+    vec3 across = aMat.z < 13.5 ? normalize(vec3(to.z, 0.0, -to.x) + vec3(1e-6, 0.0, 0.0)) : vec3(0.0, 1.0, 0.0);
+    w.xyz += across * sign(aMat.x) * half_;
+    vThin = vec3(sign(aMat.x) * half_, abs(aMat.x), m);
+    wn = normalize(normalize(to) + across * sign(aMat.x) * 0.9);
   }
   if (aMat.z > 11.5 && aMat.z < 12.5) {
     // Someone standing about: weight from foot to foot, a slow breath.
@@ -1095,11 +1106,99 @@ in vec3 vColor;
 in vec3 vNormal;
 in vec3 vWorld;
 in vec3 vMat;
+in vec3 vThin;
 uniform float uAlpha;
 ${COMMON_FS}
 out vec4 frag;
 float hash1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float line(float x, float w) { float f = fwidth(x); return (1.0 - smoothstep(w, w + f, abs(fract(x) - 0.5) )) * (1.0 - smoothstep(0.35, 0.9, f)); }
+// The crowd in the stands, at x metres along and r rows up; alpha is how
+// much of the pixel is somebody. Each sits upright in a plane of their own at
+// their row: the line of sight is carried back to that plane, so they stand up
+// off the rake, overlap the row behind and keep their size from any side.
+vec4 crowd(float x, float r, float fx, float fy) {
+  const float SEAT = 0.56, RISE = 0.42;
+  vec3 px1 = dFdx(vWorld), px2 = dFdy(vWorld), rake = normalize(vNormal), sight = normalize(vWorld - uCam);
+  vec2 into = -normalize(rake.xz + 1e-5), side = vec2(into.y, -into.x);
+  float along = dot(px1.xz, side) * dFdx(x) + dot(px2.xz, side) * dFdy(x);
+  float px = max(length(px1), length(px2)) * 0.8;
+  float seen = 1.0 - smoothstep(0.17, 0.42, px);
+  if (seen <= 0.0 || r > 40.0) return vec4(0.0);
+  side *= along < 0.0 ? -1.0 : 1.0;
+  float depth = RISE * rake.y / max(length(rake.xz), 0.05), toward = max(dot(sight.xz, into), 0.12);
+  vec2 lit = vec2(dot(uSun.xz, side), 0.0);
+  float w = max(px, 0.012);
+  // Thighs come out toward you: from above, the knees show below the lap.
+  float reach = 0.40 * clamp(-sight.y / toward, 0.0, 0.9);
+  // Nearest row first: whoever is in front hides the rest.
+  for (int i = 3; i >= -1; i--) {
+    float k = floor(r) - float(i);
+    if (k < 0.0) continue;
+    float go = ((k + 0.62) - r) * depth / toward;
+    float X = x + dot(sight.xz, side) * go, z = (r - k) * RISE + sight.y * go;
+    if (z < 0.0 - reach || z > 1.62) continue;
+    vec2 cell = vec2(floor(X / SEAT), k);
+    float mid = (cell.x + 0.5) * SEAT;
+    // Nobody sits on the stairs or in a tunnel's mouth.
+    if (abs(fract(mid / 11.0) - 0.5) * 11.0 > 4.55) continue;
+    if (k > 11.0 && k < 20.0 && abs(fract(mid / 33.0 + 0.1667) - 0.5) * 33.0 < 2.1) continue;
+    float group = smoothstep(0.42, 0.75, textureLod(uMacro, vec2(cell.x * 0.004, k / 60.0), 0.0).a) * (1.0 - smoothstep(16.0, 40.0, k));
+    // They come in twos, threes and families, with gaps between.
+    float party = hash1(vec2(floor((cell.x + 3.0 * hash1(vec2(k, 9.0))) / 4.0), k + 7.0));
+    if (hash1(cell) > group * (party < 0.55 ? 1.05 : 0.14)) continue;
+    float h1 = hash1(cell + 17.0), h2 = hash1(cell + 31.0), h3 = hash1(cell + 47.0), h4 = hash1(cell + 61.0), h5 = hash1(cell + 83.0);
+    float size = h4 < 0.14 ? 0.78 : 0.94 + 0.12 * h5;            // a child here and there
+    vec2 q = vec2(X - mid - (h2 - 0.5) * 0.10, z) / size;
+    float up = h3 > 0.93 ? 1.0 : 0.0;                            // on their feet, arms up
+    float base = up * 0.36, ww = w / size;
+    q.x -= (h1 - 0.5) * 0.10 * max(q.y - 0.45, 0.0);              // nobody sits dead straight
+    float ax = abs(q.x);
+    #define IN(d) (1.0 - smoothstep(-ww * 0.5, ww * 0.5, d))
+    // Shins and shoes, knees and lap, trunk, arms, neck and head.
+    float shin = IN(max(abs(ax - 0.095) - 0.055, up > 0.5 ? max(q.y - 0.86, -q.y) : max(q.y - 0.46 + reach, 0.13 - reach - q.y)));
+    float lap = IN(max(abs(ax - 0.10) - 0.078, max(q.y - 0.60, 0.43 - reach - q.y))) * (1.0 - up);
+    float hipW = mix(0.155, 0.205, smoothstep(0.50, 0.90, q.y - base));
+    float shoulder = 0.205 * sqrt(max(0.0, 1.0 - pow(max(q.y - base - 0.92, 0.0) / 0.12, 2.0)));
+    float trunk = IN(max(ax - min(hipW, max(shoulder, 0.001)), max(q.y - 1.04 - base, 0.50 + base - q.y)));
+    vec2 el = vec2(ax - 0.245 + 0.035 * smoothstep(0.62, 0.95, q.y - base), q.y - base);
+    float arm = up > 0.5 ? IN(max(abs(ax - 0.21 - 0.10 * (q.y - 1.28)) - 0.040, abs(q.y - 1.42) - 0.22))
+      : IN(max(abs(el.x) - 0.042, abs(el.y - 0.79) - 0.18));
+    // Hands: together in the lap, or a forearm down each thigh.
+    float hy = 0.60 - reach * 0.45;
+    float fore = up > 0.5 ? 0.0 : h4 > 0.55 ? IN(max(abs(q.y - hy - 0.55 * ax) - 0.032, max(ax - 0.215, 0.035 - ax)))
+      : IN(max(abs(ax - 0.135 - 0.35 * (q.y - hy)) - 0.030, abs(q.y - hy + 0.02) - 0.075));
+    float neck = IN(max(ax - 0.05, abs(q.y - 1.05 - base) - 0.05));
+    vec2 hp = vec2(q.x - (h2 - 0.5) * 0.05, q.y - 1.185 - base);
+    float skull = length(hp / vec2(0.082, 0.112));
+    float head = 1.0 - smoothstep(1.0 - ww * 5.0, 1.0 + ww * 5.0, skull);
+    float all = max(max(max(shin, lap), max(trunk, arm)), max(fore, max(neck, head)));
+    if (all < 0.02) continue;
+    vec3 skin = mix(vec3(0.62, 0.45, 0.36), vec3(0.28, 0.19, 0.14), h5 * h5);
+    // What people wear: mostly white, grey, navy and black, some team colours.
+    vec3 top = h1 < 0.20 ? vec3(0.78, 0.78, 0.76) : h1 < 0.34 ? vec3(0.42, 0.43, 0.45) : h1 < 0.48 ? vec3(0.09, 0.10, 0.12)
+      : h1 < 0.62 ? vec3(0.12, 0.17, 0.32) : h1 < 0.71 ? vec3(0.46, 0.11, 0.18) : h1 < 0.78 ? vec3(0.80, 0.60, 0.18)
+      : h1 < 0.86 ? vec3(0.62, 0.13, 0.11) : h1 < 0.93 ? vec3(0.42, 0.56, 0.72) : vec3(0.25, 0.34, 0.24);
+    top = mix(vec3(dot(top, vec3(0.3, 0.5, 0.2))), top, 0.78) * (0.62 + 0.30 * h4);
+    vec3 legs = h2 < 0.5 ? vec3(0.19, 0.24, 0.35) : h2 < 0.75 ? vec3(0.12, 0.12, 0.14) : vec3(0.46, 0.41, 0.33);
+    vec3 hair = h4 < 0.45 ? vec3(0.06, 0.05, 0.045) : h4 < 0.75 ? vec3(0.19, 0.12, 0.08) : vec3(0.42, 0.31, 0.18);
+    vec3 cap = h1 < 0.5 ? top * 0.8 : vec3(0.70, 0.70, 0.69);
+    bool sleeves = h3 < 0.35, shorts = h5 > 0.55, hat = h2 > 0.62;
+    vec3 c = legs;
+    c = mix(c, q.y < 0.07 - reach ? vec3(0.42) : shorts ? skin * 0.85 : legs * 0.68, shin);
+    c = mix(c, (shorts && q.y < 0.50 - reach ? skin : legs) * (0.80 + 0.35 * smoothstep(0.43 - reach, 0.58, q.y)) * (0.72 + 0.28 * smoothstep(0.0, 0.03, abs(ax - 0.012))), lap);
+    c = mix(c, skin * 0.72, neck);
+    c = mix(c, top * (0.70 + 0.34 * smoothstep(0.55, 1.0, q.y - base)) * (1.0 - 0.10 * smoothstep(0.03, 0.0, abs(ax - 0.17))), trunk);
+    c = mix(c, (sleeves || (up < 0.5 && el.y > 0.80) ? top * 0.84 : skin * 0.92), arm);
+    c = mix(c, sleeves ? top * 0.92 : skin, fore);
+    vec3 face = hp.y > (hat ? 0.030 : 0.052) || skull > 0.90 && hp.y > -0.03 ? (hat ? cap : hair) : skin;
+    if (hat && abs(hp.y - 0.034) < 0.013) face = cap * 0.55;      // the peak's own shade
+    c = mix(c, face, head);
+    // Round, and lit from the sun's side.
+    c *= 1.0 + 0.9 * clamp(q.x * lit.x, -0.18, 0.18) - 0.22 * smoothstep(0.10, 0.24, ax);
+    return vec4(c, all * seen);
+  }
+  return vec4(0.0);
+}
 void main() {
   float nl = length(vNormal);
   vec3 n = nl > 1e-6 ? vNormal / nl : vec3(0.0, 1.0, 0.0);
@@ -1117,7 +1216,7 @@ void main() {
     // bench and its shaded edge; an aisle every 11 m; a tunnel every third.
     // All of it fades to its own average as it nears a pixel.
     float x = vMat.x, r = vMat.y, fr = fract(r), row = floor(r);
-    float fx = fwidth(x), fy = fwidth(r), k = 1.0 - smoothstep(0.30, 0.85, fy);
+    float fx = fwidth(x), fy = fwidth(r), k = 1.0 - smoothstep(0.16, 0.48, fy);
     float sec = floor(x / 11.0), ax = abs(fract(x / 11.0) - 0.5) * 11.0;
     float aisle = smoothstep(4.85 - fx, 4.85 + fx, ax);
     float hs = hash1(vec2(floor(x / 33.0), 3.0));
@@ -1129,35 +1228,8 @@ void main() {
     vec3 near = mix(well, bench * (0.86 + 0.5 * (fr - 0.4)), seat);
     near *= 1.0 - 0.6 * smoothstep(0.88, 0.94, fr);
     vec3 mean = mix(vec3(0.27, 0.27, 0.27), bench, 0.56);
-    // A test-day crowd: groups here and there, thickest low down.
-    float px = max(fx / 0.56, fy * 1.4), ck = 1.0 - smoothstep(0.30, 0.95, px);
-    // They sit upright, not flat on the rake: slide each pixel back along the
-    // line of sight to the upright plane its row sits in.
-    vec3 sight = vWorld - uCam;
-    vec2 into = -normalize(vNormal.xz + 1e-5), side = vec2(into.y, -into.x);
-    vec3 px1 = dFdx(vWorld), px2 = dFdy(vWorld);
-    side *= sign(dot(px1.xz, side) * dFdx(x) + dot(px2.xz, side) * dFdy(x) + 1e-9);
-    float slant = clamp(dot(sight.xz, side) / max(dot(sight.xz, into), 0.05), -2.5, 2.5);
-    float cx = (x - slant * fr * 0.69) / 0.56;
-    vec2 cell = vec2(floor(cx), row);
-    float group = smoothstep(0.42, 0.75, textureLod(uMacro, vec2(cell.x * 0.56 / 140.0, row / 60.0), 0.0).a) * (1.0 - smoothstep(16.0, 40.0, row));
-    float there = step(hash1(cell), group * 0.62);
-    vec3 shirt = 0.06 + 0.62 * vec3(hash1(cell + 17.0), hash1(cell + 31.0), hash1(cell + 47.0));
-    shirt = mix(vec3(dot(shirt, vec3(0.333))), shirt, 0.42);
-    shirt *= 0.35 + 1.1 * hash1(cell + 61.0);
-    vec3 skin = mix(vec3(0.72, 0.52, 0.41), vec3(0.36, 0.25, 0.19), hash1(cell + 5.0));
-    vec2 q = vec2(fract(cx) - 0.5, fr);
-    // Shoulders over a seated body, then a head with hair on it.
-    q.x += (hash1(cell + 71.0) - 0.5) * 0.22;
-    float half_ = mix(0.25, 0.33, smoothstep(0.02, 0.30, q.y)) * (1.0 - 0.55 * smoothstep(0.44, 0.62, q.y));
-    float aw = max(fx / 0.56, 0.02), ah = max(fy, 0.02);
-    float body = (1.0 - smoothstep(half_ - aw * 0.5, half_ + aw * 0.5, abs(q.x))) * (1.0 - smoothstep(0.60 - ah * 0.5, 0.60 + ah * 0.5, q.y));
-    float hd = length(vec2(q.x / 0.175, (q.y - 0.745) / 0.15));
-    float head = 1.0 - smoothstep(0.88, 1.12, hd);
-    vec3 hair = mix(vec3(0.05, 0.04, 0.035), hash1(cell + 83.0) < 0.4 ? shirt : vec3(0.30, 0.21, 0.13), step(0.5, hash1(cell + 89.0)));
-    near = mix(near, shirt * (0.55 + 0.8 * q.y), body * there * ck);
-    near = mix(near, q.y > 0.79 ? hair : skin, head * there * ck);
-    mean = mix(mean, vec3(0.42, 0.38, 0.37), group * 0.30);
+    float dense = smoothstep(0.42, 0.75, textureLod(uMacro, vec2(floor(x / 0.56) * 0.004, row / 60.0), 0.0).a) * (1.0 - smoothstep(16.0, 40.0, row));
+    mean = mix(mean, vec3(0.36, 0.33, 0.33), dense * 0.34);
     // Aisle: pale stairs, two to a row, with a yellow nosing.
     float st = fract(r * 2.0);
     vec3 stair = mix(vec3(0.60, 0.60, 0.58) * (0.72 + 0.4 * st), vec3(0.72, 0.60, 0.16), step(0.86, st) * 0.7);
@@ -1168,6 +1240,8 @@ void main() {
     float frame = step(0.0, ty) * step(ty, 6.4) * (1.0 - smoothstep(1.7, 1.7 + fx, tx));
     float hole = step(0.4, ty) * step(ty, 5.6) * (1.0 - smoothstep(1.25, 1.25 + fx, tx));
     base = mix(base, vec3(0.66, 0.66, 0.64), frame); base = mix(base, vec3(0.05), hole);
+    vec4 who = crowd(x, r, fx, fy);
+    base = mix(base, who.rgb, who.a);
     base *= 0.82 + 0.36 * grime;
     n = normalize(n + 0.0);
   } else if (kind == 9 || kind == 10) {
@@ -1228,6 +1302,8 @@ void main() {
   if (kind == 8) c += toLinear(base) * uSunCol * max(-dot(n, uSun), 0.0) * 0.35 * sh;
   frag = finish(applyFog(c, vWorld));
   frag.a = uAlpha;
+  // The length of this pixel that lies inside the pole's width.
+  if (kind > 12) frag.a = clamp((min(vThin.x + 0.5 * vThin.z, vThin.y) - max(vThin.x - 0.5 * vThin.z, -vThin.y)) / vThin.z, 0.0, 1.0);
 }`;
 
 // Leaves: cards off the atlas (worldtex.js FOLIAGE_UV), lit as the round crown
@@ -1472,6 +1548,7 @@ export class Renderer {
 
     /** Whether the context was created multisampled; see `setQuality`. */
     this.msaa = !!quality.msaa;
+    this.siteWorker();   // started now, so it is warm by the time a site needs it
     this.quality = null;
     this.shadow = [];
     /** Ground, cloud and leaf textures, baked here once (worldtex.js). */
@@ -1946,7 +2023,10 @@ export class Renderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
       gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+      // Packed normals and colours (foliage.js `packed`) are four bytes each.
+      if (data instanceof Int8Array) gl.vertexAttribPointer(loc, 4, gl.BYTE, true, 0, 0);
+      else if (data instanceof Uint8Array) gl.vertexAttribPointer(loc, 4, gl.UNSIGNED_BYTE, true, 0, 0);
+      else gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
       return buf;
     };
     const buffers = {
@@ -1971,7 +2051,7 @@ export class Renderer {
    *  and marked to be drawn into the scenery's shadow map again. */
   makeScenery(mesh, cell = 90) {
     this._sceneAt = null;
-    return mesh && mesh.count ? this.makeMesh(chunked(mesh, cell)) : null;
+    return mesh && mesh.count ? this.makeMesh(packed(chunked(mesh, cell))) : null;
   }
 
   /** Draw a chunked mesh, only the cells the current view can see. Cells that
@@ -2249,7 +2329,7 @@ export class Renderer {
     if (this.venue) this.deleteMesh(this.venue);
     if (this.env) this.deleteMesh(this.env);
     if (this.siteTerrain) this.deleteMesh(this.siteTerrain);
-    for (const k of ["siteStands", "siteLeaves", "siteVeil", "envLeaves"]) { if (this[k]) this.deleteMesh(this[k]); this[k] = null; }
+    for (const k of ["siteStands", "siteThin", "siteLeaves", "siteVeil", "envLeaves", "envThin"]) { if (this[k]) this.deleteMesh(this[k]); this[k] = null; }
     if (this.ribbon) { gl.deleteVertexArray(this.ribbon.vao); }
     this.venue = null;
     this.env = null;
@@ -2351,7 +2431,10 @@ export class Renderer {
   setEnv(m) {
     if (this.env) this.deleteMesh(this.env);
     if (this.envLeaves) this.deleteMesh(this.envLeaves);
-    this.env = this.makeScenery(m);
+    const { thin, ...solid } = m.mat ? splitThin(m) : m;
+    if (this.envThin) this.deleteMesh(this.envThin);
+    this.envThin = this.makeScenery(thin);
+    this.env = this.makeScenery(solid);
     this.envStats = m.paddock ?? null;
     this.envLeaves = this.makeScenery(m.leaves);
   }
@@ -2369,20 +2452,39 @@ export class Renderer {
     const m = buildSiteMeshes(site, place, track, { lite: !!track.site.lite });
     this.siteTerrain = this.makeMesh(chunked(m.terrain, 150));
     this.siteHeight = m.heightAtCourse;
-    // What stands on the ground is built two frames later, off the load's
-    // critical path (the ground and the course are already drawn).
-    const token = (this._siteToken = (this._siteToken ?? 0) + 1);
-    const later = () => {
-      if (this._siteToken !== token || this.track !== track) return;
-      const t1 = performance.now();
-      const st = m.buildStands();
-      this.siteStands = this.makeScenery(st);
-      this.siteLeaves = this.makeScenery(st.leaves);
-      this.siteVeil = this.makeScenery(st.veil);
-      this.siteStats = { ...m.stats, buildMs: this.siteStats?.buildMs, standsMs: Math.round(performance.now() - t1) };
+    // What stands on the ground is built in a worker (render/siteWorker.js) and
+    // uploaded a piece a frame. No worker, or one that fails, and it is built
+    // here two frames later, off the load's critical path.
+    const token = (this._siteToken = (this._siteToken ?? 0) + 1), t1 = performance.now();
+    const current = () => this._siteToken === token && this.track === track;
+    const show = (out, stats, step) => {
+      const parts = [["solid", "siteStands"], ["thin", "siteThin"], ["leaves", "siteLeaves"], ["veil", "siteVeil"]].filter(([k]) => out[k]);
+      const next = () => {
+        if (!current()) return;
+        const [k, slot] = parts.shift();
+        this[slot] = this.makeMesh(out[k]);
+        this._sceneAt = null;
+        if (parts.length) step(next);
+        else this.siteStats = { ...stats, buildMs: this.siteStats?.buildMs, standsMs: Math.round(performance.now() - t1) };
+      };
+      next();
     };
-    if (this.deferSiteStands === false) later();
-    else requestAnimationFrame(() => requestAnimationFrame(later));
+    const here = () => { if (current()) show(packStands(m.buildStands()), m.stats, (f) => f()); };
+    const w = this.deferSiteStands === false ? null : this.siteWorker();
+    if (this.deferSiteStands === false) here();
+    else if (!w) requestAnimationFrame(() => requestAnimationFrame(here));
+    else {
+      w.onmessage = ({ data: d }) => {
+        if (d.token !== token) return;
+        if (d.error) { console.warn("site worker:", d.error); this._siteWorker = null; here(); } else show(d.out, d.stats, requestAnimationFrame);
+      };
+      w.onerror = (e) => { console.warn("site worker:", e.message); this._siteWorker = null; here(); };
+      const { meta, W, H, res, ground, stand, klass, colour, cw, ch } = site;
+      const { center, heading, s, spawn, freeRoam } = track;
+      w.postMessage({ token, trackId: track.site.trackId, lite: !!track.site.lite, track: { center, heading, s, spawn, freeRoam },
+        site: w.site === site ? null : { meta, W, H, res, ground, stand, klass, colour, cw, ch } });
+      w.site = site;
+    }
     this.setEnv(buildEnvironmentMesh(m.bounds, "site"));
     this.poles = [];
     this.lot = { cx: 0, cz: 0, hx: 0, hz: 0 };
@@ -2422,6 +2524,14 @@ export class Renderer {
     }
     this.siteStats = { ...m.stats, buildMs: Math.round(performance.now() - t0) };
     console.info("site", this.siteStats);
+  }
+
+  /** The worker that builds scenery, or null where there can be none. */
+  siteWorker() {
+    if (this._siteWorker === undefined) {
+      try { this._siteWorker = new Worker(new URL("./siteWorker.js", import.meta.url), { type: "module" }); } catch { this._siteWorker = null; }
+    }
+    return this._siteWorker;
   }
 
   deleteMesh(mesh) {
@@ -2767,7 +2877,7 @@ export class Renderer {
 
   /** The catch fences' wire: far too fine to draw, so a grey veil. */
   drawVeil(eye) {
-    if (!this.siteVeil) return;
+    if (!this.siteVeil && !this.siteThin && !this.envThin) return;
     const gl = this.gl;
     gl.useProgram(this.progScene);
     const u = this.u.scene;
@@ -2779,6 +2889,14 @@ export class Renderer {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
+    gl.uniform1f(u.uPix, 2 / (this.proj[5] * this.canvas.height));
+    this.drawVisible(this.siteThin);
+    if (this.envThin) {
+      const drop = this.siteTerrain ? -SITE_DROP_M : 0;
+      gl.uniformMatrix4fv(u.uModel, false, translation(this._thinM ??= mat4(), 0, drop, 0));
+      this.drawVisible(this.envThin, drop);
+      gl.uniformMatrix4fv(u.uModel, false, this._sceneI);
+    }
     this.drawVisible(this.siteVeil);
     gl.depthMask(true);
     gl.disable(gl.BLEND);

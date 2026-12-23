@@ -99,11 +99,12 @@ export function buildStructures(meta, putAbs, groundAt, rand) {
   G = 0;
   stats.stands = buildStands(quadA, groundAt, rand);
   buildSuites(quadA, groundAt, wall, (c, t, into, z) => {
-    // MIS across the lift core, facing the track.
-    word("MIS", 0, z, 3.4, 10, (s0, s1, za, zb) => {
-      const q = (s, h) => [c[0] + t[0] * s, c[1] + t[1] * s, h];
-      quadA(q(s0, za), q(s1, za), q(s1, zb), q(s0, zb), [0.75, 0.10, 0.09], [-1, 0, 0]);
-    });
+    // MIS on a board along the front of the roof, read from the track:
+    // left to right there may be against `t`.
+    const m = into[1] * t[0] - into[0] * t[1] > 0 ? 1 : -1, at = (s, d, h) => [c[0] + t[0] * s * m + into[0] * d, c[1] + t[1] * s * m + into[1] * d, h];
+    const slab = (s0, s1, d, za, zb, col) => quadA(at(s0, d, za), at(s1, d, za), at(s1, d, zb), at(s0, d, zb), col, [-1, 0, 0]);
+    slab(-9, 9, 0, z - 2.5, z + 2.5, [0.09, 0.12, 0.22]);
+    word("MIS", 0, z, 3.6, 12, (s0, s1, za, zb) => slab(s0, s1 + (s1 - s0) / 9, -0.3, za - (zb - za) / 9, zb, [0.86, 0.86, 0.85]));
   });
 
   if (meta.pylon) { G = groundAt(meta.pylon.x, meta.pylon.y); pylon(meta.pylon, quad, rand); }

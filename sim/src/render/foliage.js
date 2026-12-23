@@ -160,6 +160,38 @@ export function chunked(mesh, size) {
   return out;
 }
 
+/** The same mesh in fewer bytes: normals and colours in four bytes each. */
+export function packed(mesh) {
+  const out = { ...mesh };
+  for (const [k, T, s] of [["normal", Int8Array, 127], ["color", Uint8Array, 255]]) {
+    const src = mesh[k];
+    if (!(src instanceof Float32Array)) continue;
+    const n = src.length / 3, dst = new T(n * 4), lo = T === Int8Array ? -127 : 0;
+    for (let i = 0; i < n; i++) for (let q = 0; q < 3; q++) dst[i * 4 + q] = Math.max(lo, Math.min(s, Math.round(src[i * 3 + q] * s)));
+    out[k] = dst;
+  }
+  return out;
+}
+
+/**
+ * Take the thin things (kinds 13 and 14: poles, rails, cables) out of a mesh
+ * into one of their own, `thin`, which is blended over the finished picture by
+ * how much of each pixel it covers.
+ */
+export function splitThin(mesh) {
+  const M = mesh.mat, n = mesh.count / 3;
+  let t = 0;
+  for (let i = 0; i < n; i++) if (M[i * 9 + 2] > 12.5) t++;
+  if (!t) return mesh;
+  const rest = { ...mesh, count: (n - t) * 3 }, thin = { count: t * 3 };
+  for (const k of ["position", "normal", "color", "mat"]) {
+    const src = mesh[k], a = rest[k] = new Float32Array((n - t) * 9), b = thin[k] = new Float32Array(t * 9);
+    for (let i = 0, p = 0, q = 0; i < n; i++) { const v = src.subarray(i * 9, i * 9 + 9); if (M[i * 9 + 2] > 12.5) b.set(v, 9 * q++); else a.set(v, 9 * p++); }
+  }
+  rest.thin = thin;
+  return rest;
+}
+
 /** The view frustum's side and near planes from a view-projection matrix. */
 export function frustumPlanes(m, out) {
   const row = (i) => [m[i], m[4 + i], m[8 + i], m[12 + i]];

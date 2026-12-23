@@ -110,13 +110,20 @@ export function buildStands(quad, groundAt, rand) {
   return sections;
 }
 
+/** Something slim from a to b, for the shader to widen (kind 13 or 14). */
+function strip(quad, a, b, r, col, kind) {
+  const m = [-r, 0, kind], q = [r, 0, kind], up = [0, 0, 1];
+  quad(a, a, b, b, col, [m, q, q, m], [up, up, up, up]);
+}
 /** A square bar between two points. */
 export function bar(quad, a, b, r, col, mat = [-1, 0, 0]) {
+  if (r < 0.1 && Math.abs(b[2] - a[2]) < 0.5 * Math.hypot(b[0] - a[0], b[1] - a[1])) return strip(quad, a, b, r, col, 14);
   const t = unit([b[0] - a[0], b[1] - a[1], b[2] - a[2]]), n = unit([-t[1], t[0], 0]), u = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]].map((v) => -v);
   const c = (p, i) => { const s = [[-1, -1], [1, -1], [1, 1], [-1, 1]][i & 3]; return [0, 1, 2].map((k) => p[k] + (n[k] * s[0] + u[k] * s[1]) * r); };
   for (let i = 0; i < 4; i++) { const o = i === 0 ? u.map((v) => -v) : i === 1 ? n : i === 2 ? u : n.map((v) => -v); quad(c(a, i), c(b, i), c(b, i + 1), c(a, i + 1), col, mat, [o, o, o, o]); }
 }
 function post(quad, p, z0, z1, r, dir, col) {
+  if (r < 0.2) return strip(quad, [p[0], p[1], z0], [p[0], p[1], z1], r, col, 13);
   const n = [dir[0] * r, dir[1] * r], t = [-dir[1] * r, dir[0] * r], C = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [p[0] + n[0] * a + t[0] * b, p[1] + n[1] * a + t[1] * b]);
   for (let i = 0; i < 4; i++) { const a = C[i], b = C[(i + 1) % 4], o = unit([a[0] + b[0] - 2 * p[0], a[1] + b[1] - 2 * p[1], 0]); quad([...a, z0], [...b, z0], [...b, z1], [...a, z1], col, [-1, 0, 0], [o, o, o, o]); }
 }
@@ -145,6 +152,6 @@ export function buildSuites(quad, groundAt, wall, sign) {
   for (const s of [-1, L - 8]) { block(s, s + 9, -0.5, 24, -1, 32.5, [0.66, 0.66, 0.64], 9); slab(s - 0.4, s + 9.4, -0.9, 24.4, 32.5, 0.5, STEEL); }
   block(12, L - 12, 1, 9, 31.1, 35.6, [0.24, 0.27, 0.31], 10, 4.5); slab(11, L - 11, -1.2, 10, 35.6, 0.6);
   block(L / 2 - 6, L / 2 + 6, 9, 21, -1, 41, [0.62, 0.62, 0.61], 9); slab(L / 2 - 6.5, L / 2 + 6.5, 8.5, 21.5, 41, 0.6, STEEL);
-  sign?.(P(L / 2, 8.6), t, into, G + 38.6);
+  sign?.(P(L / 2, -0.6), t, into, G + 38.9);
   bar(quad, [...P(L / 2, 15), G + 41.5], [...P(L / 2, 15), G + 52], 0.14, WHITE);
 }

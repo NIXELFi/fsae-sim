@@ -25,7 +25,7 @@
 import { sceneryKit } from "./envmesh.js";
 import { buildStructures } from "./sitebuild.js";
 import { buildPaddock } from "./paddock.js";
-import { Foliage, farTree, tuft } from "./foliage.js";
+import { Foliage, farTree, tuft, chunked, packed, splitThin } from "./foliage.js";
 
 const TERRAIN_STEP_M = 4;
 /** Trees nearer the course than this are modelled one by one (lidar tops);
@@ -304,6 +304,11 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
       quad(A0, B0, B0t, A0t, side, mat); quad(B1, A1, A1t, B1t, side, mat);         // faces
       quad(A1, A0, A0t, A1t, side); quad(B0, B1, B1t, B0t, side);         // ends
     };
+    // The fence's own steel is centimetres thick: strips on its axis, turned to
+    // the eye and kept to a pixel by the shader (kinds 13 upright, 14 level).
+    const strip = (a, b, r, kind) => { for (const [q, s] of [[a, -r], [a, r], [b, r], [a, -r], [b, r], [b, -r]]) { pos.push(...q); nor.push(0, 1, 0); col.push(...POST); mats.push(s, 0, kind); } };
+    const upright = (x, y, r, z0, z1) => { const g = gAt(x, y); strip(P(x, y, g + z0), P(x, y, g + z1), r, 13); };
+    const level = (ax, ay, bx, by, t, z) => strip(P(ax, ay, gAt(ax, ay) + z), P(bx, by, gAt(bx, by) + z), t, 14);
     for (const w of site.meta.walls?.lines ?? []) {
       const pts = w.p, fence = w.h > 2.2 ? Math.min(6.5, w.h) : 0;
       let carry = 0;
@@ -312,7 +317,7 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
         bar(ax, ay, bx, by, WALL_T / 2, -0.2, WALL_H, WALL, WALL_T / 2, CONCRETE_MAT);
         if (!fence) continue;
         const L = Math.hypot(bx - ax, by - ay);
-        bar(ax, ay, bx, by, 0.04, fence - 0.08, fence, POST, 0.04);
+        level(ax, ay, bx, by, 0.04, fence - 0.04);
         {
           // The wire itself, drawn as a veil (renderer drawVeil).
           const ga = gAt(ax, ay), gb = gAt(bx, by);
@@ -320,10 +325,10 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
           for (const k of [0, 1, 2, 0, 2, 3]) { veil.p.push(...q[k]); veil.n.push(...nn); veil.c.push(0.62, 0.64, 0.66); }
         }
         // The fence's horizontal cables.
-        for (const f of [0.38, 0.7]) { const z = WALL_H + (fence - WALL_H) * f; bar(ax, ay, bx, by, 0.015, z - 0.03, z, POST, 0.02); }
+        for (const f of [0.38, 0.7]) { const z = WALL_H + (fence - WALL_H) * f; level(ax, ay, bx, by, 0.015, z); }
         for (let d = 3 - carry; d < L; d += 3) {
           const f = d / L, px = ax + (bx - ax) * f, py = ay + (by - ay) * f;
-          bar(px - 0.06, py, px + 0.06, py, 0.06, WALL_H, fence, POST);
+          upright(px, py, 0.06, WALL_H, fence);
           nPosts++;
         }
         carry = (carry + L) % 3;
@@ -336,7 +341,10 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
     const putAbs = (a, b, c, colr, mat, nrm) => {
       const V = [P(a[0], a[1], a[2]), P(b[0], b[1], b[2]), P(c[0], c[1], c[2])], fn = nrm ? null : faceN(...V);
       const many = Array.isArray(mat?.[0]);
-      V.forEach((v, i) => { pos.push(...v); nor.push(...(nrm ? turn(nrm[i]) : fn)); col.push(colr[0], colr[1], colr[2]); mats.push(...(many ? mat[i] : mat ?? NOMAT)); });
+      V.forEach((v, i) => {
+        const m = many ? mat[i] : mat ?? NOMAT;
+        pos.push(...v); nor.push(...(nrm ? turn(nrm[i]) : fn)); col.push(colr[0], colr[1], colr[2]); mats.push(...m);
+      });
     };
     const structStats = lite ? {} : buildStructures(site.meta, putAbs, (x, y) => gAt(x, y), rnd);
 
@@ -414,6 +422,13 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
     return (hgrid[k] * (1 - ax) + hgrid[k + 1] * ax) * (1 - ay) + (hgrid[k + gw] * (1 - ax) + hgrid[k + gw + 1] * ax) * ay;
   };
   return { terrain, buildStands, bounds, plane, heightAtCourse, stats };
+}
+
+/** What `buildStands` made, sorted into cells and packed, ready to upload. */
+export function packStands(st, cell = 90) {
+  const { leaves, veil, ...rest } = st, { thin, ...solid } = splitThin(rest), out = {};
+  for (const [k, m] of Object.entries({ solid, thin, leaves, veil })) if (m?.count) out[k] = packed(chunked(m, cell));
+  return out;
 }
 
 /** A site-frame direction into the course frame (rotation only). */

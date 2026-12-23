@@ -44,6 +44,12 @@ class Out {
       if (bot) this.tri(bot, ring(k + 1, r0, 0), ring(k, r0, 0), col, mat);
     }
   }
+  /** A slim upright pole of half width `r`: a strip on its axis that the
+   *  vertex shader turns to the eye (kind 13, `mat.x` the side it is on). */
+  pole(u, v, w0, w1, r, col) {
+    const a = this.P(u, v, w0), b = this.P(u, v, w1);
+    for (const [q, s] of [[a, -r], [a, r], [b, r], [a, -r], [b, r], [b, -r]]) { this.p.push(...q); this.n.push(0, 1, 0); this.c.push(...col); this.m.push(s, 0, 13); }
+  }
   /** Smooth-shaded skin over rows of points; `row(i, k)` gives a local point. */
   skin(rows, seg, row, col, matOf = null) {
     const L = [];
@@ -98,7 +104,7 @@ class Out {
 function worker(o, x, y, a, rand, flag) {
   const { S } = person(o, x, y, a, rand, { pose: "flag", vest: HIVIS, shirt: [0.16, 0.18, 0.24] });
   const u = 0.43 * S, v = -0.46 * S;
-  o.tube(u, v, 0.70, 0.012, 0.012, 1.35, [0.82, 0.80, 0.74], 6);
+  o.pole(u, v, 0.70, 2.05, 0.011, [0.82, 0.80, 0.74]);
   o.cloth([u, v, 1.54], [u, v, 2.02], [u + 0.62, v - 0.22, 1.47], [u + 0.64, v - 0.20, 1.95], 7, flag);
 }
 
@@ -121,7 +127,7 @@ function parkedCar(o, x, y, a, col) {
 function tent(o, x, y, a, col, rand) {
   const s = 1.52, e = 2.15, t = 3.15;
   o.at(x, y, a);
-  for (const u of [-s, s]) for (const v of [-s, s]) o.box(u - 0.025, v - 0.025, 0, u + 0.025, v + 0.025, e, METAL);
+  for (const u of [-s, s]) for (const v of [-s, s]) o.pole(u, v, 0, e, 0.025, METAL);
   const C = [[-s, -s], [s, -s], [s, s], [-s, s]], ap = o.P(0, 0, t);
   for (let i = 0; i < 4; i++) {
     const p = C[i], q = C[(i + 1) % 4], k = 1.04;
@@ -213,7 +219,7 @@ function truck(o, x, y, a, rand) {
 
 function feather(o, x, y, a, col) {
   o.at(x, y, a);
-  o.tube(0, 0, 0, 0.03, 0.015, 4.2, METAL, 5);
+  o.pole(0, 0, 0, 4.2, 0.02, METAL);
   o.box(-0.35, -0.35, 0, 0.35, 0.35, 0.05, TYRE);
   const e = [[0.55, 1.0], [0.72, 1.8], [0.74, 2.7], [0.62, 3.5], [0.12, 4.2]];
   for (let i = 0; i + 1 < e.length; i++) o.cloth([0.02, 0, e[i][1]], [0.02, 0, e[i + 1][1]], [e[i][0], 0.05, e[i][1]], [e[i + 1][0], 0.05, e[i + 1][1]], 4, col);
