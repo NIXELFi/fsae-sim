@@ -1177,7 +1177,9 @@ class Game {
       this.dom.dashMode && (this.dom.dashMode.value = m);
       this.timing?.say(`DASH  ${m.toUpperCase()}`, 1.5, "status");
     }
-    if (this.input.edges.pause && !this.swallowPauseEdge) this.setPaused(!this.paused);
+    // Losing the pointer lock has already paused for this press of Esc.
+    const sameEsc = performance.now() - (this.lockLostAt ?? -1e9) < 250;
+    if (this.input.edges.pause && !this.swallowPauseEdge && !sameEsc) this.setPaused(!this.paused);
     this.swallowPauseEdge = false;
     // The pause overlay offers a restart, so it has to work from there.
     if (this.input.edges.restart) { this.restart(); this.setPaused(false); }
@@ -2818,6 +2820,7 @@ class Game {
   }
 
   setPaused(on) {
+    if (!on && this.paused) this.resumedAt = performance.now();
     this.paused = on;
     if (on) this.syncMenuKeys();
     // Leaving the pause also leaves the finish card: Esc means "back to the
@@ -2848,7 +2851,7 @@ class Game {
     const want = this.driving && !this.stagingUp && !!this.input.profile.mouse?.enabled;
     const locked = document.pointerLockElement === this.dom.gl;
     try {
-      if (want && !locked) this.dom.gl.requestPointerLock?.();
+      if (want && !locked) this.dom.gl.requestPointerLock?.()?.catch?.(() => { /* too soon after Esc: a click takes it again */ });
       else if (!want && locked) document.exitPointerLock?.();
     } catch { /* not available (some webviews); movementX still works unlocked */ }
     this.dom.gl.style.cursor = want ? "none" : "";
@@ -4434,6 +4437,10 @@ const genRows = gen ? `
     // the page never sees the key. So a lock that goes away while we are
     // driving is the driver pressing Esc: open the menu.
     if (document.pointerLockElement !== dom.gl && game.driving && game.input.profile.mouse?.enabled) {
+      game.input.keys.delete("Escape");
+      // Esc resumed a moment ago and is still down: that press is not a pause.
+      if (performance.now() - (game.resumedAt ?? -1e9) < 500) return;
+      game.lockLostAt = performance.now();
       game.setPaused(true);
     }
   });

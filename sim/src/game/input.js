@@ -197,6 +197,9 @@ export class Input {
 
     addEventListener("keydown", (e) => {
       if (e.repeat || isTyping(e)) return;
+      // A fresh press of a key still marked down means its release was lost
+      // (the browser keeps Escape's to itself around pointer lock).
+      if (this.keys.has(e.code)) this._prevKeys.delete(e.code);
       this.keys.add(e.code);
       // Stop the page scrolling out from under the game.
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
