@@ -525,7 +525,7 @@ const SHAPES = [garage, office, shed];
  *  seeded random source, and `tree(b, x, z, h, rand, coniferBias)`. */
 export const sceneryKit = { Builder, rng, tree };
 
-export function buildEnvironmentMesh(bounds, kind = "course", track = null) {
+export function buildEnvironmentMesh(bounds, kind = "course", track = null, lite = false) {
   const b = new Builder();
   const site = kind === "site";      // round a real site: only what is past its edge
   const venue = kind === "venue" || site;
@@ -653,7 +653,7 @@ export function buildEnvironmentMesh(bounds, kind = "course", track = null) {
   if (track) {
     // The event on the lot: paddock, workers, start (render/paddock.js).
     const pd = buildPaddock(track, (x, y, r) => x - r > bounds.minX - 100 && x + r < bounds.maxX + 100 && y - r > bounds.minY - 100 && y + r < bounds.maxY + 100,
-      () => 0, rng(2026));
+      () => 0, rng(2026), lite);
     const join = (a, c) => { const o = new Float32Array(a.length + c.length); o.set(a); o.set(c, a.length); return o; };
     const plain = new Float32Array(m.count * 3); for (let i = 0; i < plain.length; i += 3) plain[i] = -1;
     m.paddock = pd.stats;

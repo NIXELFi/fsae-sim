@@ -225,8 +225,8 @@ function barrier(o, x, y, a, col) {
  * @param ground (x, y) => drawn ground height
  * @param rand   seeded
  */
-export function buildPaddock(track, open, ground, rand) {
-  const o = new Out(ground), C = track.center, n = C.length;
+export function buildPaddock(track, open, ground, rand, lite = false) {
+  const o = Object.assign(new Out(ground), { lite }), C = track.center, n = C.length;
   // Distance to the course, from a coarse hash of its centreline.
   const G = 25, grid = new Map(), key = (x, y) => Math.floor(x / G) * 65536 + Math.floor(y / G);
   for (const [x, y] of C) { const k = key(x, y); if (!grid.has(k)) grid.set(k, []); grid.get(k).push([x, y]); }

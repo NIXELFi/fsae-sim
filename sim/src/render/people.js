@@ -56,7 +56,8 @@ export function person(o, x, y, a, rand, opt = {}) {
   const flip = (p) => [p[0], p[1] * mir, p[2]];
   // The torso's frame: leaned about the hips.
   const T = (p) => { const u = p[0], w = p[2] - 0.93; return [u * ct + w * st, p[1], hip + w * ct - u * st]; };
-  const put = (row, n, seg, col) => o.skin(n, seg, (i, k) => row(i, k).map((v) => v * S), col, (p) => [phase, Math.max(0, p[2] / 1.8) ** 1.6, 12]);
+  // On Low they are the same people from two fifths of the triangles.
+  const lite = !!o.lite, put = (row, n, seg, col) => o.skin(n, lite ? Math.max(4, Math.round(seg * 0.55)) : seg, (i, k) => row(i, k).map((v) => v * S), col, (p) => [phase, Math.max(0, p[2] / 1.8) ** 1.6, 12]);
   // Sections across a bone path: points, radii across and fore-aft, colours.
   const tube = (P, R, col, seg = 8, side = [0, 1, 0]) => {
     const fr = P.map((p, i) => { const t = unit(sub(P[Math.min(P.length - 1, i + 1)], P[Math.max(0, i - 1)])); const f = unit(cross(side, t)); return [f, cross(t, f)]; });
@@ -109,7 +110,7 @@ export function person(o, x, y, a, rand, opt = {}) {
     const d = unit(sub(W, E));
     tube([Wr, add(Wr, d, 0.035), add(Wr, d, 0.085), add(Wr, d, 0.125), add(Wr, d, 0.148)], [[0.024, 0.020], [0.035, 0.019], [0.037, 0.016], [0.029, 0.013], [0.010, 0.007]], skin, 7);
     const th = unit(cross(d, [0, s, 0]));
-    tube([add(Wr, d, 0.03), add(add(Wr, d, 0.075), th, 0.05), add(add(Wr, d, 0.105), th, 0.055)], [[0.014, 0.014], [0.012, 0.012], [0.007, 0.007]], skin, 5);
+    if (!lite) tube([add(Wr, d, 0.03), add(add(Wr, d, 0.075), th, 0.05), add(add(Wr, d, 0.105), th, 0.055)], [[0.014, 0.014], [0.012, 0.012], [0.007, 0.007]], skin, 5);
     hands.push(add(Wr, d, 0.07));
   });
 
@@ -129,8 +130,8 @@ export function person(o, x, y, a, rand, opt = {}) {
     return shade(skin, 0.92 + 0.5 * (w - 0.05));
   });
   const nose = [[0.128, 0.086, 0.006, 0.006], [0.098, 0.104, 0.011, 0.010], [0.080, 0.106, 0.014, 0.010], [0.072, 0.088, 0.010, 0.006]];
-  put((i, k) => { const [w, f, v, d] = nose[i]; return Hd(f + Math.cos(k) * d, Math.sin(k) * v, w); }, 4, 6, () => skin);
-  for (const s of [1, -1]) put((i, k) => { const r = [0.004, 0.020, 0.018, 0.004][i]; return Hd(-0.006 + Math.cos(k) * r * 0.8, s * (0.068 + i * 0.006), 0.112 + Math.sin(k) * r * 1.35); }, 4, 7, () => shade(skin, 0.9));
+  if (!lite) put((i, k) => { const [w, f, v, d] = nose[i]; return Hd(f + Math.cos(k) * d, Math.sin(k) * v, w); }, 4, 6, () => skin);
+  if (!lite) for (const s of [1, -1]) put((i, k) => { const r = [0.004, 0.020, 0.018, 0.004][i]; return Hd(-0.006 + Math.cos(k) * r * 0.8, s * (0.068 + i * 0.006), 0.112 + Math.sin(k) * r * 1.35); }, 4, 7, () => shade(skin, 0.9));
   if (glasses) put((i, k) => { const w = [0.112, 0.116, 0.134, 0.138][i], g = [0.0, 0.008, 0.009, 0.0][i]; const q = (k / 6.2832) * 2.7 - 1.35; return Hd(Math.cos(q) * (0.088 + g), Math.sin(q) * (0.072 + g), w); }, 4, 12, () => [0.035, 0.035, 0.045]);
   if (cap) {
     const C = [[0.158, 1.07], [0.185, 1.08], [0.212, 1.06], [0.236, 0.80], [0.250, 0.10]];

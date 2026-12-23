@@ -2342,7 +2342,7 @@ export class Renderer {
       hx: (b.maxX - b.minX) / 2 + 110, hz: (b.maxY - b.minY) / 2 + 110,
     };
     if (track.site) this.setSite(track);
-    else this.setEnv(buildEnvironmentMesh(b, "course", track));
+    else this.setEnv(buildEnvironmentMesh(b, "course", track, this.quality?.id === "low"));
   }
 
   /** The generic scenery: solids and their leaves. */
