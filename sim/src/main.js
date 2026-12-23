@@ -210,7 +210,7 @@ class Game {
     this.orbitFocus = 0.42;
     this.orbitAuto = true;
     /** What the launch screen covers, as fractions of the window. */
-    this.menuInset = { left: 0, bottom: 0 };
+    this.menuInset = { left: 0, right: 0, bottom: 0 };
     this.menuShift = null;
     this.wireWalkaround(dom);
 
@@ -1721,7 +1721,7 @@ class Game {
     sv.radius = this.orbitRadius ?? cam.radius;
     // Far enough back that the whole car fits beside the panels.
     if (!this.dom.menu.hidden) {
-      const free = (1 - this.menuInset.left) * innerWidth / Math.max(1, innerHeight);
+      const free = (1 - this.menuInset.left - this.menuInset.right) * innerWidth / Math.max(1, innerHeight);
       sv.radius *= Math.min(2.6, Math.max(1.15, 1.62 / Math.max(0.4, free)));
     }
     sv.focusHeight = this.orbitFocus ?? cam.focusHeight;
@@ -1731,9 +1731,9 @@ class Game {
     sv.hideGate = !this.dom.menu.hidden;
     if (this.dom.menu.hidden) { this.menuShift = null; sv.shiftX = 0; sv.shiftY = 0; }
     else {
-      const m = this.menuShift ??= { x: this.menuInset.left, y: this.menuInset.bottom };
+      const m = this.menuShift ??= { x: this.menuInset.left - this.menuInset.right, y: this.menuInset.bottom };
       const k = 1 - Math.exp(-(this.lastDt ?? 1 / 60) * 9);
-      m.x += (this.menuInset.left - m.x) * k; m.y += (this.menuInset.bottom - m.y) * k;
+      m.x += (this.menuInset.left - this.menuInset.right - m.x) * k; m.y += (this.menuInset.bottom - m.y) * k;
       sv.shiftX = m.x; sv.shiftY = m.y;
     }
     scene.hubs = this.carGeometry().hubs;
@@ -3051,9 +3051,11 @@ function loadRecordPref() {
 /** Tell the camera how much of the window the launch screen covers. */
 function layoutMenu() {
   if (!game || dom.menu.hidden) return;
-  const sheet = document.querySelector(".sheet").getBoundingClientRect();
-  game.menuInset.left = Math.min(0.8, Math.max(0, sheet.right / innerWidth));
-  game.menuInset.bottom = 0;
+  // The bar is the stage's top edge, the sidebar and inspector its sides.
+  const bar = document.querySelector(".topbar").getBoundingClientRect();
+  game.menuInset.left = Math.max(0, bar.left / innerWidth);
+  game.menuInset.right = Math.max(0, 1 - bar.right / innerWidth);
+  game.menuInset.bottom = -bar.bottom / innerHeight;
 }
 
 /**
@@ -3068,7 +3070,7 @@ function renderCourses() {
     const b = document.createElement("button");
     b.type = "button"; b.className = "course"; b.dataset.course = o.value;
     b.setAttribute("role", "radio");
-    b.innerHTML = `<canvas aria-hidden="true"></canvas><b>${escHtml(o.textContent)}</b><small>${escHtml(o.dataset.sub ?? "")}</small>`;
+    b.innerHTML = `<canvas aria-hidden="true"></canvas><b>${escHtml(o.textContent)}</b>`;
     b.addEventListener("click", () => {
       if (dom.trackSel.value === o.value && game?.track) return;
       dom.trackSel.value = o.value;
@@ -3086,6 +3088,9 @@ function syncCourses() {
   for (const b of document.querySelectorAll("#courses .course")) {
     b.setAttribute("aria-checked", b.dataset.course === dom.trackSel.value ? "true" : "false");
   }
+  const o = dom.trackSel.selectedOptions[0];
+  document.getElementById("courseTitle").textContent = o?.textContent ?? "";
+  document.getElementById("courseSub").textContent = o?.dataset.sub ?? "";
 }
 /** The little maps: the fixed courses once, a random one when it is loaded. */
 async function drawCourseIcons() {

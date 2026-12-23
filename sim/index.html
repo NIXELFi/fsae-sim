@@ -9,20 +9,22 @@
   @font-face { font-family: "Titillium"; font-weight: 400; font-display: block; src: url("./src/ui/titillium-400.woff2") format("woff2"); }
   @font-face { font-family: "Titillium"; font-weight: 600; font-display: block; src: url("./src/ui/titillium-600.woff2") format("woff2"); }
   @font-face { font-family: "Titillium"; font-weight: 700; font-display: block; src: url("./src/ui/titillium-700.woff2") format("woff2"); }
-  /* The Helios graphite: one warm, quiet ground for the launch screen and for
-     everything over the drive. Maroon is for the one button that starts
-     something; gold is for a value that has been changed. */
+  /* Helios's own values (apps/desktop/src/next/styles/tokens.css), so the
+     simulator reads as one more window of it. Maroon is for the one button
+     that starts something and for the row the keys are on. */
   :root {
-    --maroon: #9D3350; --maroon-hover: #AC3E5D; --gold: #F4B928;
+    color-scheme: dark;
+    --maroon: #9D3350; --maroon-hover: #A73E5B; --maroon-press: #852B44; --row: #852B44; --gold: #F4B928;
     --tint: 255 244 235;
-    --bg: #1F1D1C; --panel: #1F1D1C; --panel-2: #282523; --field: #34302E; --field-2: #413C39;
-    --line: #35312E; --line-2: #57504B;
-    --text: #F1EDEA; --dim: #BDB5AE; --dim-2: #9C938C;
+    --bg: #1F1D1C; --panel: #252321; --side: #292624; --content: #1F1D1C; --float: #343130;
+    --panel-2: #2F2C2A; --field: #3A3633; --field-2: #46413D; --off: #3F3A37;
+    --line: #35312E; --line-2: #4A4541; --edge: #8E857E;
+    --text: #F1EDEA; --dim: #B3ABA4; --dim-2: #A0978F; --icon-on: #F0A1B1; --focus: #F3E9DF;
     --accent: var(--gold); --accent-soft: rgb(244 185 40 / .14);
-    --ok: #66CC85; --warn: #E89A4C; --bad: #FF8A78; --blue: #6FB0FF;
-    --sans: "Titillium", "Segoe UI", system-ui, sans-serif;
+    --ok: #66CC85; --warn: #E89A4C; --bad: #FF8A78; --blue: #6FB0FF; --thumb: #B3ABA4;
+    --sans: -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     --mono: var(--sans); --display: var(--sans);
-    --radius: 8px;
+    --radius: 6px;
   }
   * { box-sizing: border-box; }
   html, body {
@@ -46,115 +48,122 @@
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
   /* =================================================================== */
-  /* Launch screen: one panel, and the car on the chosen course. The camera  */
-  /* is shifted (`menuInset` in main.js) so the car stands clear of it.      */
+  /* Launch screen, in the Helios window grammar: sidebar, bar, stage and    */
+  /* inspector. The stage is the 3D scene; `menuInset` in main.js keeps the  */
+  /* car in the middle of it.                                                */
   /* =================================================================== */
-  #menu { position: absolute; inset: 0; z-index: 10; pointer-events: none; display: flex; }
+  #menu {
+    position: absolute; inset: 0; z-index: 10; pointer-events: none; font-size: 14px; line-height: 20px;
+    display: grid; grid-template: 52px minmax(0, 1fr) / 220px minmax(0, 1fr) 340px;
+  }
+  #menu:not(:has(.pane[data-pane="course"].active)) { grid-template-columns: 220px minmax(0, 1fr) min(520px, 44vw); }
   #menu[hidden] { display: none; }
-  .sheet {
-    pointer-events: auto; width: 432px; height: 100%; background: var(--panel); color: var(--text);
-    display: flex; flex-direction: column; min-height: 0;
-  }
-  .sheet:not(:has(.pane[data-pane="course"].active)) { width: min(640px, 62vw); }
-  .sheet > header { flex: 0 0 auto; padding: 22px 20px 12px; }
-  .sheet > header img { display: block; width: 138px; margin: 0 0 18px 8px; }
-  .sheet > header { position: relative; } .ver { position: absolute; right: 30px; top: 26px; font-size: 14px; color: var(--dim-2); }
-  .tabs { display: flex; gap: 2px; }
-  .tab {
-    appearance: none; border: 0; background: none; color: var(--dim); cursor: pointer;
-    font-size: 15px; font-weight: 600; line-height: 1; padding: 9px 9px 10px; border-radius: 6px;
-  }
-  .tab:hover { color: var(--text); }
-  .tab[aria-selected="true"] { background: var(--field); color: var(--text); }
-  .tab .n { display: none; }
-  .panes { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .pane { display: none; padding: 14px 28px 32px; }
-  .pane.active { display: block; }
-  .pane[data-pane="course"] { padding: 4px 20px 8px; }
-  .pane h3 { margin: 0 0 4px; font-size: 19px; font-weight: 600; line-height: 1.25; }
-  .pane .lead { margin: 0 0 14px; font-size: 15px; color: var(--dim); max-width: 56ch; }
+  #menu > * { pointer-events: auto; min-width: 0; min-height: 0; }
 
-  .courses { display: grid; gap: 2px; }
-  .course {
+  .side { grid-row: 1 / 3; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow-y: auto; }
+  .side img { display: block; width: 122px; margin: 13px 0 11px 16px; flex: none; }
+  .side h2 { margin: 18px 0 4px 16px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dim); }
+  .tabs, .courses { display: grid; gap: 1px; padding: 0 8px; }
+  .tab, .course {
     appearance: none; border: 0; background: none; color: var(--text); cursor: pointer; text-align: left;
-    display: grid; grid-template-columns: 58px 1fr auto; gap: 14px; align-items: center;
-    padding: 0 12px 0 10px; height: 46px; border-radius: 8px;
+    display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: 5px;
+    font-size: 14px; font-weight: 400;
   }
-  .course b { font-size: 17px; font-weight: 600; }
-  .course small { font-size: 14px; color: var(--dim); }
-  .course canvas { width: 58px; height: 28px; display: block; opacity: .75; }
-  .course:hover { background: var(--panel-2); }
-  .course[aria-checked="true"] { background: var(--field); }
-  .course[aria-checked="true"] canvas { opacity: 1; }
-  .course-more { padding: 10px 10px 0; }
+  .tab svg { width: 17px; height: 17px; flex: none; color: var(--dim); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .tab:hover, .course:hover { background: var(--panel-2); }
+  .tab[aria-selected="true"], .course[aria-checked="true"] { background: var(--off); font-weight: 600; }
+  .tab[aria-selected="true"] svg { color: var(--icon-on); }
+  .course b { font-weight: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .course canvas { width: 26px; height: 16px; flex: none; margin-left: -4px; color: var(--dim); }
+  .ver { margin: auto 16px 12px; padding-top: 14px; font-size: 13px; color: var(--dim-2); }
+
+  .topbar {
+    background: var(--content); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 10px; padding: 0 12px 0 18px;
+  }
+  .topbar .ttl { min-width: 0; margin-right: auto; }
+  .topbar .ttl b { display: block; font-size: 15px; line-height: 19px; font-weight: 600; }
+  .topbar .ttl span { display: block; font-size: 13px; line-height: 16px; color: var(--dim); }
+  .topbar .ttl :is(b, span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #loadNote { white-space: nowrap; } #loadNote:empty { display: none; }
+  .topbar button { height: 34px; white-space: nowrap; flex: none; }
+  button#start {
+    display: flex; align-items: center; gap: 8px; border: 0; border-radius: 6px; padding: 0 16px 0 13px;
+    background: var(--maroon); color: #fff; cursor: pointer; font-size: 14px; font-weight: 600;
+  }
+  button#start::before { content: ""; border: solid transparent; border-width: 5.5px 0 5.5px 9px; border-left-color: currentColor; }
+  button#start:hover:not(:disabled) { background: var(--maroon-hover); }
+  button#start:active:not(:disabled) { background: var(--maroon-press); }
+  button#start:disabled { background: var(--off); color: var(--dim); cursor: default; }
+
+  .sheet { grid-column: 3; grid-row: 1 / 3; background: var(--panel); border-left: 1px solid var(--line); color: var(--text); display: flex; flex-direction: column; }
+  .panes { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .pane { display: none; padding: 16px 18px 28px; }
+  .pane.active { display: block; }
+  .pane h3 { margin: 0 0 6px; font-size: 14px; line-height: 20px; font-weight: 600; }
+  .pane .lead { margin: 0 0 10px; font-size: 13px; line-height: 18px; color: var(--dim); max-width: 60ch; }
+  .sec { margin-bottom: 20px; }
+  .sec p { margin: 0; }
   #trackField { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-  /* Who, in what, against what: a short list, each row a way in. */
-  .facts { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+  /* label left, value right, as every Helios inspector */
+  .facts { margin: 0 -8px; }
   .fact {
-    appearance: none; border: 0; background: none; color: var(--text); font-size: 15px; text-align: left; width: 100%;
-    display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 0; min-height: 36px; padding: 0 10px; border-radius: 8px;
+    appearance: none; border: 0; background: none; color: var(--text); font-size: 14px; text-align: left; width: 100%;
+    display: grid; grid-template-columns: 104px 1fr; align-items: center; min-height: 28px; padding: 0 8px; border-radius: 5px;
   }
   .fact[hidden] { display: none; }
   button.fact { cursor: pointer; }
   button.fact:hover { background: var(--panel-2); }
   .fact > i { font-style: normal; color: var(--dim); }
-  .fact b, .fact .off { font-weight: 600; }
+  .fact b, .fact .off { font-weight: 400; }
   .fact > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fact small { font-size: 14px; color: var(--dim); margin-left: 8px; }
-  .fact .changed { color: var(--gold); } .fact .uncounted { color: var(--bad); }
+  .fact small { font-size: 13px; color: var(--dim); margin-left: 8px; }
+  .fact .changed { color: var(--accent); } .fact .uncounted { color: var(--bad); }
   #padStatus { display: none; }
-  .fact input {
-    width: 100%; border: 0; border-radius: 6px; background: var(--field); color: var(--text); font-size: 15px; font-weight: 600; padding: 5px 10px;
-  }
-  .fact input::placeholder { color: var(--dim); font-weight: 400; opacity: 1; }
-  .fact input[readonly] { background: none; padding-left: 0; cursor: default; outline: none; }
-  .fact select { grid-column: 2; margin-top: 4px; font-size: 14px; padding: 5px 30px 5px 10px; }
-  .driver-notes { grid-column: 2; } .driver-notes:empty { display: none; }
-  .driver-notes small { display: block; margin: 0 0 4px; font-size: 14px; }
-  .fact input[readonly] ~ .driver-notes { display: none; }
+  #sDriver { display: grid; gap: 6px; }
+  .driver-notes:empty { display: none; }
+  .driver-notes small { display: block; font-size: 13px; line-height: 18px; color: var(--dim); }
+  #sDriver input[readonly] ~ .driver-notes { display: none; }
+  #menu input[readonly] { background: none; box-shadow: none; height: 24px; padding: 0; cursor: default; outline: none; }
 
-  .seg { display: inline-flex; background: var(--panel-2); border-radius: 8px; padding: 3px; gap: 2px; }
-  .seg button { appearance: none; border: 0; background: none; color: var(--dim); cursor: pointer; font-size: 15px; font-weight: 600; line-height: 1; padding: 7px 14px 8px; border-radius: 6px; }
-  .seg button:hover:not(:disabled) { color: var(--text); }
-  .seg button[aria-pressed="true"] { background: var(--field-2); color: var(--text); }
-  .seg button:disabled { opacity: .5; cursor: default; }
-  .fact.model { padding-top: 4px; padding-bottom: 4px; }
-  .fact [data-model-switch] { white-space: normal; }
-  [data-model-switch] small { display: block; margin: 5px 0 0; font-size: 14px; line-height: 1.3; color: var(--dim); }
-
-  .go { flex: 0 0 auto; padding: 12px 20px 20px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  #loadNote { flex: 1 0 100%; padding-left: 10px; font-size: 14px; } #loadNote:empty { display: none; }
-  #restartBtn { min-height: 52px; padding: 0 18px; font-size: 16px; }
-  button#start {
-    flex: 1; min-height: 52px; border: 0; border-radius: 8px; background: var(--maroon); color: #fff; cursor: pointer;
-    font-size: 19px; font-weight: 600;
+  /* one of a few: radio rows, as on the Helios launch page */
+  [data-model-switch] .seg { display: grid; gap: 2px; margin: 0 -8px; }
+  [data-model-switch] button {
+    appearance: none; border: 0; background: none; color: var(--text); cursor: pointer; text-align: left;
+    display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 8px; border-radius: 5px; font-size: 14px;
   }
-  button#start:hover:not(:disabled) { background: var(--maroon-hover); }
-  button#start:disabled { background: var(--field); color: var(--dim-2); cursor: default; }
-  .hint { position: absolute; right: 24px; bottom: 16px; margin: 0; font-size: 14px; color: #fff; text-shadow: 0 1px 3px rgb(0 0 0 / .8); }
+  [data-model-switch] button::before { content: ""; width: 15px; height: 15px; border-radius: 50%; background: var(--content); box-shadow: inset 0 0 0 1px var(--edge); flex: none; }
+  [data-model-switch] button[aria-pressed="true"]::before { background: #fff; box-shadow: inset 0 0 0 4.5px var(--maroon); }
+  [data-model-switch] button:hover:not(:disabled) { background: var(--panel-2); }
+  [data-model-switch] button:disabled { color: var(--dim); cursor: default; }
+  [data-model-switch] small { display: block; margin: 4px 0 0; font-size: 13px; line-height: 18px; color: var(--dim); }
+
+  .hint { grid-column: 2; grid-row: 2; align-self: end; justify-self: end; margin: 0 16px 12px; font-size: 13px; color: #fff; text-shadow: 0 1px 3px rgb(0 0 0 / .8); }
   .hint kbd { font: inherit; font-weight: 600; }
 
-  /* generic field pieces */
-  label.field { display: block; font-size: 14px; color: var(--dim); margin: 0 0 6px; }
+  /* ---------------- controls shared by every pane and card ---------------- */
+  label.field { display: block; font-size: 13px; line-height: 18px; color: var(--dim); margin: 0 0 4px; }
+  select, .pane input[type="text"] {
+    appearance: none; width: 100%; height: 30px; padding: 0 9px; line-height: 20px; border: 0; border-radius: 6px;
+    background-color: var(--content); color: var(--text); font-size: 14px; box-shadow: inset 0 0 0 1px var(--edge);
+  }
   select {
-    width: 100%; padding: 9px 34px 9px 11px; border-radius: 6px; font-size: 14px;
-    background: var(--field) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><path d='M0 0l5 6 5-6z' fill='%2393a0ae'/></svg>") no-repeat right 12px center;
-    color: var(--text); border: 1px solid var(--line-2); appearance: none; -webkit-appearance: none;
+    background-color: var(--field); box-shadow: none; cursor: pointer; padding-right: 28px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(-45deg, transparent 50%, var(--dim) 50%);
+    background-size: 5px 5px; background-position: right 15px center, right 10px center; background-repeat: no-repeat;
   }
-  select:hover { border-color: rgb(var(--tint) / 0.28); }
+  select:hover { background-color: var(--field-2); }
+  select option { background: #343130; color: #F1EDEA; }
+  .pane input[type="text"]::placeholder { color: var(--dim); opacity: 1; }
+  .pane input[type="text"]:focus { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
   button.secondary {
-    background: var(--field); color: var(--text); border: 1px solid var(--line-2);
-    font-size: 14px; padding: 8px 14px; border-radius: 6px; cursor: pointer;
+    height: 30px; border: 0; border-radius: 6px; background: var(--field); color: var(--text); cursor: pointer;
+    padding: 0 12px; font-size: 14px; font-weight: 500; line-height: 1; white-space: nowrap;
   }
-  button.secondary:hover { border-color: var(--accent); }
-  .note { font-size: 14px; color: var(--dim); }
-  .pane input[type="text"] {
-    width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; font-size: 14px;
-    color: var(--text); background: rgb(var(--tint) / .04);
-    border: 1px solid rgb(var(--tint) / .14); border-radius: 6px;
-  }
-  .pane input[type="text"]:focus { outline: none; border-color: var(--accent); }
+  button.secondary:hover:not(:disabled) { background: var(--field-2); }
+  button.secondary:disabled { background: var(--panel-2); color: var(--dim); font-weight: 400; cursor: default; }
+  .note { font-size: 13px; line-height: 18px; color: var(--dim); }
   .runs-list { max-height: 292px; overflow-y: auto; display: grid; gap: 6px; padding-right: 4px; }
   .run-row {
     display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center;
@@ -187,13 +196,13 @@
   /* ---------------- car pane ---------------- */
   /* The setup card: on the launch screen and again on the line. */
   .setup-now-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
-  .setup-now-head b { font-size: 21px; font-weight: 700; font-family: var(--display); }
+  .setup-now-head b { font-size: 15px; font-weight: 600; font-family: var(--display); }
   .slot-chip { font-size: 14px; color: var(--accent); }
   .slot-chip.off { color: var(--dim); }
   .sn-row { display: grid; grid-template-columns: 1fr 24px 54px 24px 32px 40px; gap: 0; align-items: center; margin-bottom: 4px; }
   .sn-name { font-size: 14px; }
   .sn-row.changed .sn-name { font-weight: 700; }
-  .sn-step { background: var(--field); border: 0; color: var(--text); font-size: 16px; line-height: 1; height: 28px; cursor: pointer; }
+  .sn-step { background: var(--field); border: 0; color: var(--text); font-size: 16px; line-height: 1; height: 26px; cursor: pointer; }
   .sn-step:hover { background: var(--field-2); }
   .sn-val { width: 100%; height: 28px; background: var(--field); border: 0; color: var(--text); font-weight: 600; font-size: 14px; text-align: center; padding: 0; -moz-appearance: textfield; }
   .sn-val::-webkit-inner-spin-button { display: none; }
@@ -219,11 +228,11 @@
   .compare-row select { flex: 1; min-width: 0; }
   .run-row .uncounted { font-weight: 600; }
   /* Staged on the line: the same card, over the scene. */
-  .staging-setup { position: absolute; z-index: 9; top: 20px; right: 20px; width: 372px; background: var(--panel); padding: 18px 20px 20px;  border-radius: 12px; }
+  .staging-setup { position: absolute; z-index: 9; top: 20px; right: 20px; width: 350px; background: var(--float); color: var(--text); padding: 16px 18px 18px; border-radius: 10px; box-shadow: 0 0 0 1px rgb(var(--tint) / .14), 0 8px 28px rgb(0 0 0 / .5); }
   .staging-setup[hidden] { display: none; }
   .staging-hint { font-size: 14px; color: var(--dim); margin: 2px 0 16px; }
   .staging-driver { font-size: 14px; color: var(--dim); }
-  .staging-driver b { display: block; color: var(--text); font-size: 26px; font-weight: 700; font-family: var(--display); line-height: 1.1; }
+  .staging-driver b { display: block; color: var(--text); font-size: 18px; font-weight: 600; font-family: var(--display); line-height: 1.1; }
   
 
   .quick-setup { margin-bottom: 22px; }
@@ -232,18 +241,13 @@
   .qs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); column-gap: 26px; }
   .qs-grid table { margin-bottom: 0; }
   .car-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px 26px; }
-  .checks { display: grid; gap: 8px; }
+  .checks { display: grid; gap: 4px; }
   .audio-switch { margin-bottom: 16px; }
-  .check {
-    display: grid; grid-template-columns: 18px 1fr; gap: 10px; align-items: start;
-    padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
-    background: rgb(var(--tint) / 0.02); cursor: pointer;
-  }
-  .check:hover { border-color: var(--line-2); }
-  .check input { accent-color: var(--maroon); width: 15px; height: 15px; margin: 2px 0 0; }
-  .check b { font-weight: 500; display: block; }
+  .check { display: grid; grid-template-columns: 16px 1fr; gap: 9px; align-items: start; padding: 4px 0; cursor: pointer; }
+  .check input, .ctl-check input { accent-color: var(--maroon); width: 15px; height: 15px; margin: 2px 0 0; }
+  .check b { font-weight: 400; display: block; }
   .check small { color: var(--dim); font-size: 14px; }
-  .etc-block { border: 1px solid var(--line); border-radius: 6px; padding: 12px 12px 10px; }
+  .etc-block { padding: 0; }
   .etc-block .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   #etcSummary { font-size: 14px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
   #etcSummary b { color: var(--text); font-weight: 500; }
@@ -269,12 +273,12 @@
   .ctl-head h3 { margin: 0; font-size: 14px; }
   .ctl-head select { width: auto; min-width: 220px; flex: 0 1 300px; }
   .ctl-note { margin: 0 0 12px; color: var(--dim); max-width: 70ch; }
-  .ctl-group { margin-top: 14px; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px 12px; }
+  .ctl-group { margin-top: 22px; }
   .ctl-group h4 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
   .ctl-group select { margin: 4px 0 8px; }
   .ctl-row {
     display: grid; grid-template-columns: 150px 1fr 70px 52px; gap: 8px 10px; align-items: center;
-    padding: 5px 0; border-top: 1px solid rgb(var(--tint) / 0.05);
+    padding: 4px 0;
   }
   .ctl-row:first-of-type { border-top: 0; }
   .ctl-row label { font-size: 14px; }
@@ -288,7 +292,7 @@
   .ctl-check input { accent-color: var(--maroon); }
   small.ctl-hint { display: block; color: var(--dim-2); font-size: 14px; line-height: 1.5; margin: 4px 0 6px; }
   .ctl-axes {
-    font: 14px var(--mono); color: var(--dim); background: rgba(0,0,0,0.25); border-radius: 6px;
+    font: 14px var(--mono); color: var(--dim); border-radius: 6px;
     padding: 8px 10px; margin: 6px 0; white-space: pre-wrap; max-height: 150px; overflow: auto;
   }
   .ctl-warn, small.ctl-hint.ctl-warn { color: var(--bad); }
@@ -327,26 +331,25 @@
   .ctl-ffb-fill { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; background: #7fc8ff; }
 
   input[type=range] {
-    -webkit-appearance: none; appearance: none; height: 3px; border-radius: 6px; width: 100%;
+    -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; width: 100%;
     background: rgb(var(--tint) / 0.16); outline: none; cursor: pointer; margin: 0;
   }
   input[type=range]::-webkit-slider-thumb {
     -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%;
-    background: #aab3be; cursor: pointer; border: 0;
+    background: var(--thumb); cursor: pointer; border: 0;
   }
   .changed input[type=range]::-webkit-slider-thumb { background: var(--gold); }
   .changed input[type=range] { background: var(--accent-soft); }
   input[type=number] {
-    background: var(--field); color: var(--text); border: 1px solid var(--line-2);
-    border-radius: 6px; padding: 4px 6px; font: 14px var(--mono); width: 100%;
+    background: var(--panel-2); color: var(--text); border: 1px solid transparent;
+    border-radius: 6px; padding: 3px 6px; font: 14px var(--mono); width: 100%;
   }
   .changed input[type=number] { border-color: var(--accent-soft); color: var(--accent); }
 
   /* ---------------- setup files (.hset) ---------------- */
   .setup-bar {
     display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-    padding: 10px 12px; margin: 0 0 14px;
-    border: 1px solid var(--line); border-radius: 6px; background: rgb(var(--tint) / .02);
+    padding: 0; margin: 0 0 22px;
   }
   .setup-bar .hset-mark { width: 28px; height: 28px; flex: 0 0 auto; }
   .setup-bar .setup-title { flex: 1 1 200px; min-width: 160px; }
@@ -741,11 +744,11 @@
     .rp-side { display: none; }
   }
 
-  /* ---------------- narrow and short windows ---------------- */
-  @media (max-width: 1100px) { .sheet { width: 396px; } .tab { padding-left: 7px; padding-right: 7px; font-size: 14px; } }
-  @media (max-height: 840px) {
-    .sheet > header { padding-top: 16px; } .sheet > header img { margin-bottom: 12px; width: 124px; }
-    .course { height: 40px; } .fact { min-height: 32px; } .facts { margin-top: 8px; padding-top: 6px; } .go { padding-bottom: 16px; }
+  /* ---------------- narrow windows ---------------- */
+  @media (max-width: 1150px) {
+    #menu { grid-template-columns: 184px minmax(0, 1fr) 300px; }
+    #menu:not(:has(.pane[data-pane="course"].active)) { grid-template-columns: 184px minmax(0, 1fr) min(440px, 46vw); }
+    #loadNote { display: none; }
   }
   /* Wide screens zoom the launch screen -- but never past what the HEIGHT
      can hold: 1.45 on a 2560x1080 ultrawide left the session card 805 px of
@@ -839,16 +842,16 @@
   /* The id rule above outranks the UA's [hidden] { display: none }. */
   #pauseMenu[hidden], #pauseMenu button[hidden],
   #finishMenu[hidden], #finishMenu button[hidden] { display: none; }
-  .pause-card { display: flex; flex-direction: column; min-width: 400px; background: var(--panel); padding: 6px 8px 12px; border-radius: 12px; }
-  .pause-card h2 { margin: 0; padding: 14px 14px 10px; font-size: 26px; font-weight: 600; font-family: var(--display); line-height: 1; }
-  .pause-card button { display: flex; justify-content: space-between; align-items: center; gap: 16px; width: 100%; text-align: left; border: 0; background: none; padding: 9px 14px; font-size: 15px; }
-  .pause-card > button { font-size: 19px; font-weight: 600; font-family: var(--display); }
-  .pause-card button:hover, .pause-card button:focus-visible { background: var(--field); color: var(--text); outline: none; }
+  .pause-card { display: flex; flex-direction: column; min-width: 360px; background: var(--float); color: var(--text); padding: 6px; border-radius: 10px; box-shadow: 0 0 0 1px rgb(var(--tint) / .14), 0 8px 28px rgb(0 0 0 / .5); }
+  .pause-card h2 { margin: 0; padding: 12px 12px 8px; font-size: 18px; font-weight: 600; font-family: var(--display); line-height: 1; }
+  .pause-card button { display: flex; justify-content: space-between; align-items: center; gap: 16px; width: 100%; text-align: left; border: 0; background: none; color: var(--text); height: 32px; padding: 0 12px; font-size: 14px; border-radius: 5px; }
+  .pause-card > button { font-weight: 500; }
+  .pause-card button:hover { background: rgb(var(--tint) / .07); }
+  .pause-card button:is(:focus-visible, .secondary:focus) { background: var(--row); color: #fff; outline: none; --dim: #F3D3DA; }
   .pause-card kbd { font: 500 14px var(--sans); color: var(--dim); min-width: 24px; text-align: right; }
-  #finishMenu button, #pauseMenu .pause-card > button { padding-top: 10px; padding-bottom: 10px; }
   .pause-card button small { display: inline; margin-left: 8px; font-size: 14px; color: var(--dim); font-weight: 400; }
   .pause-settings { margin: 8px 0; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-  .pause-settings button > b { margin-left: auto; font-weight: 600; font-size: 15px; }
+  .pause-settings button > b { margin-left: auto; font-weight: 400; font-size: 14px; }
   .pause-volume { display: grid; grid-template-columns: auto 1fr 44px; gap: 16px; align-items: center; font-size: 15px; padding: 9px 14px; }
   .pause-volume b { font-weight: 600; text-align: right; }
   /* Pad navigation. The class goes on once a d-pad has been used on a menu:
@@ -874,7 +877,7 @@
   button.secondary { background: var(--field); border: 0; font-size: 14px; font-weight: 600; padding: 9px 14px; }
   button.secondary:hover:not(:disabled) { background: var(--field-2); }
   button.secondary:disabled { opacity: .45; cursor: default; }
-  .pause-card button.secondary { background: none; } .pause-card button.secondary:is(:hover, :focus) { background: var(--field); color: var(--text); outline: none; }
+  .pause-card button.secondary { background: none; } 
   .pause-card .pad-hint { padding: 8px 22px 0; margin: 0; }
   select, .pane input[type="text"], input[type=number], .setup-card textarea { background-color: var(--field); border: 0; font-size: 15px; font-weight: 500; }
   select { padding: 10px 34px 10px 12px; } .pane input[type="text"] { padding: 10px 12px; }
@@ -887,7 +890,7 @@
   .changed input[type=range]::-webkit-slider-thumb { background: var(--accent); }
   .changed input[type=number] { color: var(--accent); font-weight: 700; }
   .check { border: 0; background: none; padding: 6px 0; }
-  .check b { font-weight: 600; font-size: 15px; } .check small { font-size: 14px; }
+  .check b { font-weight: 400; font-size: 14px; } .check small { font-size: 14px; }
   .check input, .ctl-check input { width: 18px; height: 18px; accent-color: var(--maroon); }
   .etc-block, .ctl-group, .setup-bar, .veh-block, .run-row { border: 0; background: none; padding-left: 0; padding-right: 0; }
   .ctl-group { margin-top: 24px; } .ctl-group h4, .keys h4, .setup-card h4 { font-size: 17px; font-weight: 700; font-family: var(--display); }
@@ -919,16 +922,18 @@
   #toast.error { color: var(--bad); }
   #dropOverlay > div { border: 0; font-size: 24px; font-weight: 700; font-family: var(--display); }
 
-  .ctl-row { padding-top: 7px; padding-bottom: 7px; } .ctl-row .ctl-value { color: var(--dim); }
-  button.secondary { color: var(--text); font-weight: 600; } button.secondary:disabled { color: var(--dim); }
-  .car-grid { display: grid; grid-template-columns: 1fr; gap: 26px; } .car-grid select, .appearance select { max-width: 340px; width: 100%; }
-  .pane code, .pane .mono, #runsDir { font-family: inherit; }
-  #menu input[readonly] { background: none; border-color: transparent; padding-left: 0; cursor: default; outline: none; font-weight: 600; }
-  .staging-setup { max-height: calc(100% - 40px); overflow-y: auto; }
-  .model-row { margin: 0 0 26px; }
-  #carSetup { max-width: 440px; margin-bottom: 30px; } #carSetup .setup-now-head b { font-size: 19px; }
+  .ctl-row .ctl-value { color: var(--dim); font-size: 13px; }
+  .model-row { margin: 0 0 22px; }
+  #carSetup { max-width: 400px; margin: 22px 0; }
   .pane[data-pane="car"] .quick-setup { display: none; }
-  :focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+  .car-grid { grid-template-columns: 1fr; gap: 22px; } .car-grid select, .appearance select { max-width: 340px; }
+  .pane code, .pane .mono, #runsDir { font-family: inherit; }
+  .staging-setup { max-height: calc(100% - 40px); overflow-y: auto; }
+  #menu select, .rp-side select { padding-top: 0; padding-bottom: 0; }
+  .ctl-head h3, #audioLevels h3, .veh-head h3, .setup-now-head b { font-size: 14px; line-height: 20px; }
+  .ctl-group h4 { font-size: 14px; line-height: 20px; }
+  .pause-card, .staging-setup { --line: #4A4541; --field: #46413D; --field-2: #57504B; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 </style>
 </head>
 <body>
@@ -984,21 +989,30 @@
   <div id="replayOverlay" hidden></div>
 
   <div id="menu">
-    <section class="sheet" aria-label="Session">
-      <header>
-        <img src="./src/ui/sdm-logo.png" alt="Sun Devil Motorsports" width="138"><span class="ver" id="menuVersion"></span>
-        <div class="tabs" role="tablist">
-          <button class="tab" role="tab" data-pane="course" aria-selected="true">Drive</button>
-          <button class="tab" role="tab" data-pane="car" aria-selected="false">Car</button>
-          <button class="tab" role="tab" data-pane="controls" aria-selected="false">Controls</button>
-          <button class="tab" role="tab" data-pane="audio" aria-selected="false">Sound</button>
-          <button class="tab" role="tab" data-pane="vehicle" aria-selected="false">Physics</button>
-          <button class="tab" role="tab" data-pane="runs" aria-selected="false">Runs</button>
-        </div>
-      </header>
+    <!-- Icons: Tabler, MIT, as in Helios. -->
+    <nav class="side" aria-label="Sections">
+      <img src="./src/ui/sdm-logo.png" alt="Sun Devil Motorsports" width="122">
+      <div class="tabs" role="tablist" aria-orientation="vertical">
+        <button class="tab" role="tab" data-pane="course" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M12 14l0 7"/><path d="M10 12l-6.75 -2"/><path d="M14 12l6.75 -2"/></svg>Drive</button>
+        <button class="tab" role="tab" data-pane="car" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M15 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M5 17h-2v-6l2 -5h9l4 5h1a2 2 0 0 1 2 2v4h-2m-4 0h-6m-6 -6h15m-6 0v-5"/></svg>Car</button>
+        <button class="tab" role="tab" data-pane="controls" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5h3.5a5 5 0 0 1 0 10h-5.5l-4.015 4.227a2.3 2.3 0 0 1 -3.923 -2.035l1.634 -8.173a5 5 0 0 1 4.904 -4.019h3.4"/><path d="M14 15l4.07 4.284a2.3 2.3 0 0 0 3.925 -2.023l-1.6 -8.232"/><path d="M8 9v2"/><path d="M7 10h2"/><path d="M14 10h2"/></svg>Controls</button>
+        <button class="tab" role="tab" data-pane="audio" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 8a5 5 0 0 1 0 8"/><path d="M17.7 5a9 9 0 0 1 0 14"/><path d="M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5"/></svg>Sound</button>
+        <button class="tab" role="tab" data-pane="vehicle" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/><path d="M12 21l0 .01"/><path d="M3 9l0 .01"/><path d="M21 9l0 .01"/><path d="M8 20.1a9 9 0 0 1 -5 -7.1"/><path d="M16 20.1a9 9 0 0 0 5 -7.1"/><path d="M6.2 5a9 9 0 0 1 11.4 0"/></svg>Physics</button>
+        <button class="tab" role="tab" data-pane="runs" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l11 0"/><path d="M9 12l11 0"/><path d="M9 18l11 0"/><path d="M5 6l0 .01"/><path d="M5 12l0 .01"/><path d="M5 18l0 .01"/></svg>Runs</button>
+      </div>
+      <h2 id="coursesHead">Courses</h2>
+      <div class="courses" id="courses" role="radiogroup" aria-labelledby="coursesHead"></div>
+      <span class="ver" id="menuVersion"></span>
+    </nav>
+    <header class="topbar">
+      <div class="ttl"><b id="courseTitle"></b><span id="courseSub"></span></div>
+      <span id="loadNote" class="note">Loading</span>
+      <button id="restartBtn" class="secondary" hidden>Restart run</button>
+      <button id="start" disabled>Start engine</button>
+    </header>
+    <section class="sheet" aria-label="The run">
       <div class="panes">
         <div class="pane active" data-pane="course" role="tabpanel">
-          <div class="courses" id="courses" role="radiogroup" aria-label="Course"></div>
           <!-- The select is the state; the list above is drawn from it. -->
           <div id="trackField" aria-hidden="true">
             <select id="track" tabindex="-1">
@@ -1011,22 +1025,27 @@
               <option value="gen-en" data-sub="New each time">Random endurance</option>
             </select>
           </div>
-          <div class="course-more">
+          <div class="sec">
+            <h3>Course</h3>
+            <p class="note" id="courseNote"></p>
             <div class="seed-row" id="seedRow" hidden>
               <label class="field" for="seed">Seed</label>
               <input id="seed" type="text" maxlength="12" placeholder="K7Q2" autocomplete="off" spellcheck="false">
               <button type="button" class="secondary" id="seedNew">New course</button>
             </div>
             <div id="specs"></div>
-            <p class="note" id="courseNote"></p>
           </div>
-          <div class="facts">
-            <div class="fact" id="sDriver"><i><label for="sDriverInput">Driver</label></i>
+          <div class="sec">
+            <h3><label for="sDriverInput">Driver</label></h3>
+            <div id="sDriver">
               <input id="sDriverInput" type="text" maxlength="64" placeholder="Your name" autocomplete="off">
               <select id="sDriverRecent" aria-label="Recent drivers" hidden></select>
               <span class="driver-notes"></span>
             </div>
-            <div class="fact model"><i>Physics</i><span data-model-switch></span></div>
+          </div>
+          <div class="sec"><h3>Physics</h3><div data-model-switch></div></div>
+          <h3>This run</h3>
+          <div class="facts">
             <button class="fact" type="button" data-go="car"><i>Setup</i><span id="sCar"></span></button>
             <button class="fact" type="button" data-go="car"><i>Driver aids</i><span id="sAids"></span></button>
             <button class="fact" type="button" data-go="controls"><i>Controls</i><span id="sControls"></span></button>
@@ -1197,11 +1216,6 @@
             <span class="note" id="cadNote"></span>
           </div>
         </div>
-      </div>
-      <div class="go">
-        <span id="loadNote" class="note">Loading</span>
-        <button id="restartBtn" class="secondary" hidden>Restart run</button>
-        <button id="start" disabled>Start engine</button>
       </div>
     </section>
     <p class="hint" id="menuKeysHint"></p>

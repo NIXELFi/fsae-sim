@@ -32,7 +32,7 @@ function trace(ctx, track, P) {
 /** The course as one black line, for the list. */
 export function drawCourseIcon(canvas, track) {
   if (!track?.center?.length) return;
-  const { ctx, w, h } = surface(canvas), { P } = fit(track, w, h, 3);
+  const { ctx, w, h } = surface(canvas), { P } = fit(track, w, h, 2);
   trace(ctx, track, P);
-  ctx.strokeStyle = "#CFC7C0"; ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = getComputedStyle(canvas).color; ctx.lineWidth = 1.6; ctx.stroke();
 }
