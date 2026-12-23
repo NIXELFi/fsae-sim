@@ -14,4 +14,10 @@ approach of that project: cylinder pressure from a Wiebe heat-release law
 driving a digital waveguide exhaust, through a synthesiser chain of jitter, DC
 removal, differentiation, noise, convolution and levelling.
 
-No audio recordings are used or distributed. All sound is generated.
+The engine is heard through data/engine-cycles.bin: short averaged tables of
+single engine cycles, measured from the team's own recordings of SDM26 and
+resynthesised in real time. The recordings themselves are not distributed.
+Every other sound is generated.
+
+The interface is set in Titillium Web, by Accademia di Belle Arti di Urbino and
+students, under the SIL Open Font License 1.1 (sim/src/ui/titillium-OFL.txt).

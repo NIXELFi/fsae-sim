@@ -267,17 +267,17 @@ export function sectorBanner(sync, cmp, { ghostName = null, fallbackNote = null,
   const S = `S${sync.sector ?? "?"}`;
   if (sync.error) {
     return {
-      title: `${S} · ${sync.error}${fallbackNote ? ` · ${fallbackNote}` : ""}`,
+      title: `${S}, ${sync.error}${fallbackNote ? `, ${fallbackNote}` : ""}`,
       status: "",
     };
   }
   const withGhost = !!sync.ghostLap;
   const title = (withGhost
-    ? `${S} · lap ${sync.mineLap.lap} vs ${ghostName ? `${ghostName} ` : ""}lap ${sync.ghostLap.lap} · ghost synced at sector entry`
-    : `${S} · lap ${sync.mineLap.lap}`) + (fallbackNote ? ` · ${fallbackNote}` : "");
+    ? `${S}, lap ${sync.mineLap.lap} vs ${ghostName ? `${ghostName} ` : ""}lap ${sync.ghostLap.lap}, ghost synced at sector entry`
+    : `${S}, lap ${sync.mineLap.lap}`) + (fallbackNote ? `, ${fallbackNote}` : "");
   let status = "";
   const phase = cmp?.phase ?? null;
-  if (phase === "lead-in") status = `approaching ${S}${playing ? "" : " -- space to play"}`;
+  if (phase === "lead-in") status = `approaching ${S}${playing ? "" : ", space to play"}`;
   else if (phase === "in") {
     status = cmp.gap == null ? `in ${S}` : `in ${S}  ${signed(cmp.gap)} s`;
   } else if (phase === "done") {

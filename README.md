@@ -157,10 +157,12 @@ the session that added the engine audio, and both baseline commits say so.
 ## Credits and licence
 
 The engine sound model is adapted from
-[ange-yaghi/engine-sim](https://github.com/ange-yaghi/engine-sim) (MIT). Sound
-is generated rather than sampled: cylinder pressure from a Wiebe heat-release
+[ange-yaghi/engine-sim](https://github.com/ange-yaghi/engine-sim) (MIT). It works
+from first principles: cylinder pressure from a Wiebe heat-release
 law drives a digital waveguide exhaust, through a synthesiser chain of jitter,
-DC removal, differentiation, noise, convolution and levelling. There are no
-recordings anywhere in this repository.
+DC removal, differentiation, noise, convolution and levelling. Over
+it plays the real car: tables of single engine cycles measured from recordings
+of SDM26 (`sim/data/engine-cycles.bin`). The recordings are not in this
+repository.
 
 This project is MIT licensed -- see [LICENSE](LICENSE).

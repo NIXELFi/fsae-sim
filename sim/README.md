@@ -300,11 +300,11 @@ is where the car's corners actually are.
   driver's hands are on the real rim, and a second pair over the dash read
   as wrong rather than as presence. The replay ghost carries its own driver.
 - **The lot has a venue around it.** Conifers and broadleaf trees in clumps,
-  a stepped grandstand with rows, aisles and a roof on posts, garages,
-  a two-storey office and a gabled shed with doors and window reveals, and a
-  jagged treeline and low hills out in the haze so the horizon is never a
-  straight line. All procedural, one draw, ~90-110k triangles; the ground
-  runs out to 3 km and is fully fogged there, so it has no edge.
+  and
+  where the course is at Michigan the speedway itself: terrain, stands,
+  walls and trees from public aerial photos and lidar (`tools/mis_site`),
+  built in a worker so the course opens before the scenery is ready. Low
+  leaves out the grandstands.
 
 ### Frame pacing
 
@@ -751,7 +751,8 @@ python tools/plan_view.py    # -> mis-plan.png, plan + true-angle cross-section
 
 ## Engine sound
 
-**Generated, not sampled.** There are no recordings in this repository.
+**The real car over a physical model.** The recorded part is a table of single
+engine cycles (`data/engine-cycles.bin`); the recordings are not in this repository.
 
 Adapted from [`ange-yaghi/engine-sim`](https://github.com/ange-yaghi/engine-sim)
 (MIT). The repository usually linked for this -- `engine-sim-community-edition` -- 

@@ -2326,6 +2326,8 @@ export class Renderer {
     this.puffs.live.length = 0;
     const gl = this.gl;
     this.track = track;
+    // Scenery still being built for the last track must not land on this one.
+    this._siteToken = (this._siteToken ?? 0) + 1;
     if (this.venue) this.deleteMesh(this.venue);
     if (this.env) this.deleteMesh(this.env);
     if (this.siteTerrain) this.deleteMesh(this.siteTerrain);
@@ -2412,10 +2414,10 @@ export class Renderer {
     for (let i = 0; i < 26; i++) {
       const a = (i / 26) * Math.PI * 2;
       const rx = (b.maxX - b.minX) / 2 + 45, ry = (b.maxY - b.minY) / 2 + 45;
-      this.poles.push({
-        x: (b.minX + b.maxX) / 2 + Math.cos(a) * rx,
-        y: (b.minY + b.maxY) / 2 + Math.sin(a) * ry,
-      });
+      const x = (b.minX + b.maxX) / 2 + Math.cos(a) * rx, y = (b.minY + b.maxY) / 2 + Math.sin(a) * ry;
+      // The ellipse cuts the corners of a square course: no pole by the line.
+      if (track.center.some((c) => Math.hypot(c[0] - x, c[1] - y) < 15)) continue;
+      this.poles.push({ x, y });
     }
 
     // The paved lot: the course plus a generous apron, grass beyond it.
@@ -2478,7 +2480,7 @@ export class Renderer {
         if (d.token !== token) return;
         if (d.error) { console.warn("site worker:", d.error); this._siteWorker = null; here(); } else show(d.out, d.stats, requestAnimationFrame);
       };
-      w.onerror = (e) => { console.warn("site worker:", e.message); this._siteWorker = null; here(); };
+      w.failed = here;
       const { meta, W, H, res, ground, stand, klass, colour, cw, ch } = site;
       const { center, heading, s, spawn, freeRoam } = track;
       w.postMessage({ token, trackId: track.site.trackId, lite: !!track.site.lite, track: { center, heading, s, spawn, freeRoam },
@@ -2501,7 +2503,7 @@ export class Renderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         const an = gl.getExtension("EXT_texture_filter_anisotropic");
-        if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+        if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(this.quality?.aniso ?? 8, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
         return tex;
       };
       // A one-pixel stand-in now (the start menu covers the view), the real
@@ -2529,7 +2531,12 @@ export class Renderer {
   /** The worker that builds scenery, or null where there can be none. */
   siteWorker() {
     if (this._siteWorker === undefined) {
-      try { this._siteWorker = new Worker(new URL("./siteWorker.js", import.meta.url), { type: "module" }); } catch { this._siteWorker = null; }
+      try {
+        const w = this._siteWorker = new Worker(new URL("./siteWorker.js", import.meta.url), { type: "module" });
+        // It is started before it is needed, so a load that fails is reported
+        // before anyone has asked it for anything.
+        w.onerror = (e) => { console.warn("site worker:", e.message); this._siteWorker = null; w.failed?.(); };
+      } catch { this._siteWorker = null; }
     }
     return this._siteWorker;
   }
@@ -2696,6 +2703,8 @@ export class Renderer {
     // From outside nothing is within a third of a metre, and the depth steps at
     // range go as one over this: it is what keeps far buildings from flickering.
     perspective(this.proj, fovRad, aspect, s.view?.rigid ? 0.16 : 0.36, 4000);
+    // The launch screen's sideways shift: a lens shift, so nothing distorts.
+    this.proj[8] = -(s.view.shiftX || 0); this.proj[9] = -(s.view.shiftY || 0);
     lookAlong(this.view, eye, forward, up);
     multiply(this.viewProj, this.proj, this.view);
     frustumPlanes(this.viewProj, this._planes);
@@ -2822,7 +2831,9 @@ export class Renderer {
     const tanH = Math.tan(fovRad / 2);
     gl.uniform3f(us.uRight, right[0], right[1], right[2]);
     gl.uniform3f(us.uUp, up[0], up[1], up[2]);
-    gl.uniform3f(us.uFwd, forward[0], forward[1], forward[2]);
+    // The lens shift moves the middle of the picture, for the sky as well.
+    const kx = -(s.view.shiftX || 0) * tanH * aspect, ky = -(s.view.shiftY || 0) * tanH;
+    gl.uniform3f(us.uFwd, forward[0] + right[0] * kx + up[0] * ky, forward[1] + right[1] * kx + up[1] * ky, forward[2] + right[2] * kx + up[2] * ky);
     gl.uniform2f(us.uTan, tanH * aspect, tanH);
     this.setCommon(us, eye);
     gl.bindVertexArray(this.quad);
@@ -3411,7 +3422,8 @@ export class Renderer {
     // Fill the instance buffers once for both passes.
     const cones = this.track.conesNear(s.car.x, s.car.y, CONE_DRAW_RANGE);
     this.fillCones(this.cone, cones);
-    this.fillPoints(this.post, this.gatePosts);
+    // Not behind the launch screen: the camera circles just outside them.
+    this.fillPoints(this.post, s.view?.hideGate ? [] : this.gatePosts);
     this.fillPoints(this.pole, this.poles);
     this.stats.cones = this.cone.n;
     // Shadows off: the instances above are all the main pass needs.

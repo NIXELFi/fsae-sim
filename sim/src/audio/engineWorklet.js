@@ -50,11 +50,17 @@ class EngineProcessor extends AudioWorkletProcessor {
       ...(opts.config || {}),
     });
 
-    const bank = opts.bank ? parseBank(opts.bank) : null;
+    // A bank that will not parse costs the recording, not the engine.
+    let bank = null;
+    try { bank = opts.bank ? parseBank(opts.bank) : null; } catch { /* the model plays alone */ }
     this.recorded = bank ? new RecordedEngine(bank, sampleRate) : null;
     this.under = RECORDED.underClosed;
     this.silent = false;
     this.gain = 1;
+    // The rates below are per block at 48 kHz; this keeps their timing on a
+    // device running at another rate.
+    this.blocks = 48000 / sampleRate;
+    this.applied = 0;
     this.shiftGain = 1; this.bark = 0; this.heldThrottle = 0; this.heldLevel = 0;
 
     this.port.onmessage = (e) => {
@@ -113,21 +119,29 @@ class EngineProcessor extends AudioWorkletProcessor {
     if (this.recorded) {
       const op = this.engine.op, open = op.cut ? 0.4 : Math.min(1, op.throttle * 2);
       const to = RECORDED.underClosed + (RECORDED.under - RECORDED.underClosed) * open + (this.engine.config.cabin === "cockpit" ? RECORDED.cockpit : 0);
-      this.under += (to - this.under) * 0.12;
+      const rate = (a) => 1 - (1 - a) ** this.blocks;
+      if (!this.shift) this.under += (to - this.under) * rate(0.12);
       // A shift: the real car drops about 12 dB and barks as it catches, it
       // does not fall silent. So the recording keeps the load it had and is
       // only turned down, then overshoots for a moment on re-engagement.
       let rop = op, l0 = level, l1 = this.engine.level, g0 = this.shiftGain;
       if (this.shift) {
         rop = { rpm: op.rpm, throttle: this.heldThrottle, cut: false };
-        l0 = l1 = this.heldLevel; this.shiftGain += (SHIFT.dip - this.shiftGain) * 0.14; this.bark = SHIFT.barkBlocks; this.under = RECORDED.under;
+        l0 = l1 = this.heldLevel; this.shiftGain += (SHIFT.dip - this.shiftGain) * rate(0.14); this.bark = SHIFT.barkBlocks / this.blocks;
+        const under = RECORDED.under + (this.engine.config.cabin === "cockpit" ? RECORDED.cockpit : 0);
+        this.under += (under - this.under) * rate(0.3);
       } else {
         this.heldThrottle = op.throttle; this.heldLevel = this.engine.level;
         const barking = this.bark > 0 && op.throttle > 0.3;
-        this.shiftGain += ((barking ? SHIFT.bark : 1) - this.shiftGain) * 0.25;
+        this.shiftGain += ((barking ? SHIFT.bark : 1) - this.shiftGain) * rate(0.25);
         if (this.bark > 0) this.bark--;
       }
-      this.recorded.mix(channel, rop, crank, l0 * g0, l1 * this.shiftGain, this.under, RECORDED.gain);
+      // Coming back on, the model's own level is still down from the cut. Go
+      // there from where the recording is, not in one step.
+      let from = l0 * g0, target = l1 * this.shiftGain;
+      if (!this.shift && this.bark > 0) { from = this.applied; target = from + (target - from) * rate(0.25); }
+      this.applied = target;
+      this.recorded.mix(channel, rop, crank, from, target, this.under, RECORDED.gain);
     }
 
     if (this.gain !== 1) {

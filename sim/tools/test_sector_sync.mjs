@@ -238,8 +238,8 @@ section("the banner says what is compared and how");
   const sync = buildSectorSync(mine.laps[1], ghost.laps[1], 2);
   mine.seek(41);
   let b = sectorBanner(sync, sectorCompareAt(sync, mine, ghost), { ghostName: "Nick", playing: false });
-  ok(b.title === "S2 · lap 2 vs Nick lap 2 · ghost synced at sector entry", `title: ${b.title}`);
-  ok(b.status === "approaching S2 -- space to play", `lead-in status, paused: ${b.status}`);
+  ok(b.title === "S2, lap 2 vs Nick lap 2, ghost synced at sector entry", `title: ${b.title}`);
+  ok(b.status === "approaching S2, space to play", `lead-in status, paused: ${b.status}`);
   b = sectorBanner(sync, sectorCompareAt(sync, mine, ghost), { playing: true });
   ok(b.status === "approaching S2", `lead-in status, playing: ${b.status}`);
   mine.seek(48.25);
@@ -250,9 +250,9 @@ section("the banner says what is compared and how");
   ok(b.status === "S2 12.500 vs 11.000 (1 cone)  +1.500 s", `exit status: ${b.status}`);
   const lone = buildSectorSync(mine.laps[1], null, 2);
   b = sectorBanner(lone, sectorCompareAt(lone, mine, null));
-  ok(b.title === "S2 · lap 2" && b.status === "S2 12.500", `no ghost: ${b.title} / ${b.status}`);
+  ok(b.title === "S2, lap 2" && b.status === "S2 12.500", `no ghost: ${b.title} / ${b.status}`);
   const err = sectorBanner({ sector: 2, error: "ghost lap 4 has no S2 time" }, null, { fallbackNote: "ghost synced at lap start" });
-  ok(err.title === "S2 · ghost lap 4 has no S2 time · ghost synced at lap start", `error title: ${err.title}`);
+  ok(err.title === "S2, ghost lap 4 has no S2 time, ghost synced at lap start", `error title: ${err.title}`);
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

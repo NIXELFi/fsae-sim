@@ -309,7 +309,7 @@ export function buildSiteMeshes(site, place, track, opts = {}) {
     const strip = (a, b, r, kind) => { for (const [q, s] of [[a, -r], [a, r], [b, r], [a, -r], [b, r], [b, -r]]) { pos.push(...q); nor.push(0, 1, 0); col.push(...POST); mats.push(s, 0, kind); } };
     const upright = (x, y, r, z0, z1) => { const g = gAt(x, y); strip(P(x, y, g + z0), P(x, y, g + z1), r, 13); };
     const level = (ax, ay, bx, by, t, z) => strip(P(ax, ay, gAt(ax, ay) + z), P(bx, by, gAt(bx, by) + z), t, 14);
-    for (const w of site.meta.walls?.lines ?? []) {
+    for (const w of tidyWalls(site.meta.walls?.lines ?? [])) {
       const pts = w.p, fence = w.h > 2.2 ? Math.min(6.5, w.h) : 0;
       let carry = 0;
       for (let e = 1; e < pts.length; e++) {
@@ -471,4 +471,42 @@ function solve3(A, b) {
     }
   }
   return [m[0][3] / m[0][0], m[1][3] / m[1][1], m[2][3] / m[2][2]];
+}
+
+/**
+ * The walls as they read from the ground. They are traced from lidar, which
+ * loses a few metres here and there: ends that line up across a short gap are
+ * joined, and a scrap of wall on its own is dropped.
+ */
+export function tidyWalls(lines, { gap = 16, scrap = 18 } = {}) {
+  const out = lines.map((w) => ({ ...w, p: w.p.slice() }));
+  const dir = (p, atEnd) => {   // outward along the wall, at one of its ends
+    const [a, b] = atEnd ? [p[p.length - 2], p[p.length - 1]] : [p[1], p[0]];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+  };
+  for (let i = 0; i < out.length; i++) {
+    for (let again = true; again;) {
+      again = false;
+      for (let j = 0; j < out.length && !again; j++) {
+        if (j === i || Math.abs(out[i].h - out[j].h) > 3) continue;
+        for (const [ei, ej] of [[true, false], [true, true], [false, false], [false, true]]) {
+          const P = out[i].p, Q = out[j].p, a = ei ? P[P.length - 1] : P[0], b = ej ? Q[Q.length - 1] : Q[0];
+          const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (d > gap) continue;
+          const u = dir(P, ei), v = dir(Q, ej);
+          if (u[0] * v[0] + u[1] * v[1] > -0.9) continue;
+          if (d > 1 && ((b[0] - a[0]) * u[0] + (b[1] - a[1]) * u[1]) / d < 0.9) continue;
+          const head = ei ? P : P.slice().reverse(), tail = ej ? Q.slice().reverse() : Q;
+          out[i] = { ...out[i], p: head.concat(tail) };
+          out.splice(j, 1);
+          if (j < i) i--;
+          again = true;
+          break;
+        }
+      }
+    }
+  }
+  const len = (p) => p.slice(1).reduce((s, b, k) => s + Math.hypot(b[0] - p[k][0], b[1] - p[k][1]), 0);
+  return out.filter((w) => len(w.p) >= scrap);
 }

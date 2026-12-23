@@ -324,7 +324,7 @@ export class EngineAudio {
     try {
       // The recorded engine is an extra: without it the physical model plays alone.
       const [bank] = await Promise.all([
-        fetch("./data/engine-cycles.bin").then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
+        fetch("./data/engine-cycles.bin", { signal: AbortSignal.timeout?.(5000) }).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
         ctx.audioWorklet.addModule("./src/audio/engineWorklet.js"),
       ]);
       this.usingRecording = !!bank;
@@ -376,6 +376,8 @@ export class EngineAudio {
         this.width.push({ d, g, p });
       }
       this.modelNode = node;
+      // The camera was chosen before there was anything to tell.
+      node.port.postMessage({ type: "cabin", cabin: this.camera?.inside === false ? "trackside" : "cockpit" });
       this.usingModel = true;
 
       // Silence the fallback rather than tearing it down: if the worklet ever

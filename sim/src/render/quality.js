@@ -43,7 +43,7 @@ export const PRESETS = {
   // real metals, culled to what the driver can see from the seat.
   high:   { label: "High",   scale: 1.0,  maxDpr: 2, msaa: true,  shadows: 2, shadowSize: 2048, detail: 1, hdCar: true, sceneShadow: 2048, cloudSize: 2048, aniso: 8 },
   medium: { label: "Medium", scale: 1.0,  maxDpr: 1, msaa: false, shadows: 1, shadowSize: 1024, detail: 0, sceneShadow: 2048, cloudSize: 1024, aniso: 4 },
-  low:    { label: "Low",    scale: 0.75, maxDpr: 1, msaa: false, shadows: 0, shadowSize: 1024, detail: 0, sceneShadow: 0, cloudSize: 1024, aniso: 1 },
+  low:    { label: "Low",    scale: 0.75, maxDpr: 1, msaa: false, shadows: 0, shadowSize: 1024, detail: 0, sceneShadow: 0, cloudSize: 512, aniso: 1 },
 };
 export const PRESET_ORDER = ["auto", "high", "medium", "low"];
 
@@ -88,11 +88,11 @@ export function autoPreset(gpuName) {
   const n = gpuName.toLowerCase();
   if (/swiftshader|llvmpipe|softpipe|basic render|microsoft basic/.test(n)) return "low";
   if (/intel/.test(n)) {
-    if (/arc/.test(n) && !/arc\(tm\) graphics\b/.test(n)) return "high"; // discrete Arc A-series
+    if (/arc/.test(n) && !/arc(\(tm\))? (graphics\b|1\d\d[vt]\b)/.test(n)) return "high"; // discrete Arc A-series
     return /iris|arc/.test(n) ? "medium" : "low";                        // Iris Xe / Arc iGPU vs UHD, HD
   }
   // AMD integrated reports as a bare "Radeon(TM) Graphics" or a Vega nn.
-  if (/amd|radeon/.test(n) && (/radeon\(tm\) graphics|radeon graphics|vega \d/.test(n))) return "medium";
+  if (/amd|radeon/.test(n) && (/radeon\(tm\) graphics|radeon graphics|vega \d|radeon(\(tm\))? \d{3}m\b/.test(n))) return "medium";
   if (/apple m\d/.test(n)) return "medium";
   return "high";
 }

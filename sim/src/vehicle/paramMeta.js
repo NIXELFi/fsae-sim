@@ -23,7 +23,7 @@ export const PROVENANCE = {
   cfd: {
     label: "Team CFD model",
     short: "CFD",
-    blurb: "Output of a Helios CFD model the team built -- not a hand measurement, but their own simulation.",
+    blurb: "Output of a Helios CFD model the team built. Simulated, not measured.",
   },
   calibrated: {
     label: "Calibrated to a real run",
@@ -33,7 +33,7 @@ export const PROVENANCE = {
   estimate: {
     label: "Generated estimate",
     short: "EST",
-    blurb: "An engineering estimate produced for this simulator. NOT team data -- the first thing to replace when measured.",
+    blurb: "Our best guess. Replace it when someone measures it.",
   },
 };
 
@@ -180,7 +180,7 @@ export function parameterGroups() {
       p("CG -> front axle (a)", n(lengthToFrontAxle(v)), "m", "team", "Derived from wheelbase and weight distribution."),
       p("CG -> rear axle (b)", n(lengthToRearAxle(v)), "m", "team", "Derived from wheelbase and weight distribution."),
       p("Yaw inertia Izz", v.izzKgM2, "kg.m^2", "team",
-        "Team 'Full-Vehicle Sim Parameters' workbook, BODY block (93.66 at 253.3 kg listed). Not a bifilar measurement -- reads like CAD mass properties -- but the team's own number, inside the 85-130 a rig gives FSAE cars. Dynamic index 0.60.", { path: "izzKgM2", min: 50, max: 220, step: 1 }),
+        "Team 'Full-Vehicle Sim Parameters' workbook, BODY block (93.66 at 253.3 kg listed). Not a bifilar measurement; it reads like CAD mass properties, but the team's own number, inside the 85-130 a rig gives FSAE cars. Dynamic index 0.60.", { path: "izzKgM2", min: 50, max: 220, step: 1 }),
       p("Unsprung mass, front corner", v.unsprungFrontKg, "kg", "team",
         "Team workbook (7.56 kg); the Ride Roll Calc sheet says 7.5 and the quarter-car script 8.3. Sets sprung mass and the unsprung share of lateral load transfer.",
         { path: "unsprungFrontKg", min: 4, max: 22, step: 0.1 }),
@@ -285,7 +285,7 @@ export function parameterGroups() {
       p("Eye height", v.eyeHeightM, "m", "estimate", "Cockpit camera.", { path: "eyeHeightM", min: EYE_HEIGHT_RANGE_M[0], max: EYE_HEIGHT_RANGE_M[1], step: 0.005 }),
       p("Eye position vs CG", v.eyeAheadOfCgM, "m", "estimate", "Negative is behind the CG."),
       p("Car vibration", v.vibrationScale * 100, "%", "estimate",
-        "How much surface texture comes through the seat. Camera only -- it does not touch the physics. 0% is a perfectly smooth world.",
+        "How much surface texture comes through the seat. Camera only; it does not touch the physics. 0% is a perfectly smooth world.",
         { path: "vibrationScale", min: 0, max: 250, step: 5, factor: 100 }),
       p("Gravity", G, "m/s^2", "team"),
     ]),

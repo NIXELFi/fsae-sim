@@ -112,7 +112,7 @@ function font(px, bold = false) {
   const key = Math.round(px * 10) * 2 + (bold ? 1 : 0);
   let f = FONT_CACHE.get(key);
   if (!f) {
-    f = `${bold ? "600 " : ""}${(Math.round(px * 10) / 10).toFixed(1)}px ui-monospace, monospace`;
+    f = `${bold ? "700 " : "600 "}${(Math.round(px * 10) / 10).toFixed(1)}px Titillium, 'Segoe UI', sans-serif`;
     FONT_CACHE.set(key, f);
   }
   return f;
@@ -741,35 +741,35 @@ export class Hud {
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(px, y - 4); ctx.lineTo(px, y + bh + 4); ctx.stroke();
       ctx.fillStyle = "rgba(255,255,255,0.55)";
-      ctx.font = "9px ui-monospace, monospace";
+      ctx.font = "600 9px Titillium, 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(label, px, y - 7);
     }
 
     ctx.textAlign = "left";
     ctx.fillStyle = "rgba(255,255,255,0.6)";
-    ctx.font = "11px ui-monospace, monospace";
+    ctx.font = "600 11px Titillium, 'Segoe UI', sans-serif";
     ctx.fillText(`${Math.round(s.rpm)} rpm`, x, y + bh + 18);
 
     // gear
     ctx.textAlign = "center";
     ctx.fillStyle = s.shifting ? "rgba(255,255,255,0.35)" : GOLD;
-    ctx.font = "600 44px ui-monospace, monospace";
+    ctx.font = "600 44px Titillium, 'Segoe UI', sans-serif";
     ctx.fillText(String(s.gear), W / 2, y + bh + 40);
 
     // speed
     ctx.textAlign = "right";
     ctx.fillStyle = "#fff";
-    ctx.font = "600 30px ui-monospace, monospace";
+    ctx.font = "600 30px Titillium, 'Segoe UI', sans-serif";
     ctx.fillText(String(Math.round(s.speedKph)), x + bw, y + bh + 34);
     ctx.fillStyle = "rgba(255,255,255,0.55)";
-    ctx.font = "11px ui-monospace, monospace";
+    ctx.font = "600 11px Titillium, 'Segoe UI', sans-serif";
     ctx.fillText("km/h", x + bw, y + bh + 48);
 
     if (s.tractionControl) {
       ctx.textAlign = "left";
       ctx.fillStyle = "#3ddc84";
-      ctx.font = "600 10px ui-monospace, monospace";
+      ctx.font = "600 10px Titillium, 'Segoe UI', sans-serif";
       ctx.fillText("TC", x, y - 12);
     }
 
@@ -789,7 +789,7 @@ export class Hud {
       { label: "TPS", v: s.plate, fill: GOLD },
       { label: "BRK", v: s.brake, fill: "#ff4d43" },
     ];
-    ctx.font = "8px ui-monospace, monospace";
+    ctx.font = "600 8px Titillium, 'Segoe UI', sans-serif";
     rows.forEach((r, i) => {
       const ry = y + i * (h + gap);
       ctx.textAlign = "left";
@@ -828,7 +828,7 @@ export class Hud {
     panel(ctx, x, y, w, h, 8);
     ctx.textAlign = "left";
     ctx.fillStyle = s.setup.active ? GOLD : "rgba(255,255,255,0.45)";
-    ctx.font = "9px ui-monospace, monospace";
+    ctx.font = "600 9px Titillium, 'Segoe UI', sans-serif";
     ctx.fillText("SETUP   < > select   ^ v adjust", x + 10, y + 15);
 
     items.forEach((it, i) => {
@@ -837,15 +837,15 @@ export class Hud {
         ctx.fillStyle = "rgba(255,198,39,0.12)";
         roundRect(ctx, x + 5, ry - 2, w - 10, rowH - 2, 5); ctx.fill();
         ctx.fillStyle = GOLD;
-        ctx.font = "600 10px ui-monospace, monospace";
+        ctx.font = "600 10px Titillium, 'Segoe UI', sans-serif";
         ctx.fillText(">", x + 8, ry + 11);
       }
       ctx.fillStyle = it.selected ? "#fff" : "rgba(255,255,255,0.62)";
-      ctx.font = "10px ui-monospace, monospace";
+      ctx.font = "600 10px Titillium, 'Segoe UI', sans-serif";
       ctx.fillText(it.short, x + 19, ry + 11);
 
       ctx.textAlign = "right";
-      ctx.font = "600 12px ui-monospace, monospace";
+      ctx.font = "600 12px Titillium, 'Segoe UI', sans-serif";
       ctx.fillStyle = it.selected ? GOLD : "#e8ecf3";
       const dp = it.decimals ?? 1;
       ctx.fillText(`${it.value.toFixed(dp)}${it.unit === "%" ? "%" : ""}`, x + w - 44, ry + 11);
@@ -854,7 +854,7 @@ export class Hud {
       // print as +0.0 anyway.
       const d = it.value - it.baseline;
       const atBase = Math.abs(d) < 0.5 * 10 ** -dp;
-      ctx.font = "9px ui-monospace, monospace";
+      ctx.font = "600 9px Titillium, 'Segoe UI', sans-serif";
       ctx.fillStyle = atBase ? "rgba(255,255,255,0.28)"
         : d > 0 ? "#3ddc84" : "#4a9eff";
       ctx.fillText(atBase ? "base" : `${d > 0 ? "+" : ""}${d.toFixed(dp)}`,
@@ -870,7 +870,7 @@ export class Hud {
    */
   notCounted(ctx, W) {
     const text = "TIME NOT COUNTED - CAR MODIFIED";
-    ctx.font = "600 11px ui-monospace, monospace";
+    ctx.font = "600 11px Titillium, 'Segoe UI', sans-serif";
     const w = ctx.measureText(text).width + 22;
     const x = (W - w) / 2;
     panel(ctx, x, 12, w, 22, 6);
@@ -886,14 +886,14 @@ export class Hud {
     ctx.textAlign = "left";
 
     ctx.fillStyle = "rgba(255,255,255,0.55)";
-    ctx.font = "10px ui-monospace, monospace";
+    ctx.font = "600 10px Titillium, 'Segoe UI', sans-serif";
     ctx.fillText(s.trackName.toUpperCase(), x + 12, y + 18);
 
     ctx.fillStyle = "#fff";
-    ctx.font = "600 30px ui-monospace, monospace";
+    ctx.font = "600 30px Titillium, 'Segoe UI', sans-serif";
     ctx.fillText(s.lapTimeText, x + 12, y + 50);
 
-    ctx.font = "11px ui-monospace, monospace";
+    ctx.font = "600 11px Titillium, 'Segoe UI', sans-serif";
     ctx.fillStyle = "rgba(255,255,255,0.6)";
     ctx.fillText(`LAST  ${s.lastLapText}`, x + 12, y + 70);
     ctx.fillStyle = GOLD;
@@ -934,7 +934,7 @@ export class Hud {
 
     ctx.textAlign = "center";
     ctx.fillStyle = col;
-    ctx.font = "600 26px ui-monospace, monospace";
+    ctx.font = "600 26px Titillium, 'Segoe UI', sans-serif";
     ctx.fillText(
       known ? `${value >= 0 ? "+" : "−"}${Math.abs(value).toFixed(2)}` : "--.--",
       W / 2, y + 26,
@@ -959,7 +959,7 @@ export class Hud {
     ctx.fillStyle = "rgba(255,255,255,0.35)";
     ctx.fillRect(bx + bw / 2 - 0.5, by - 2, 1, bh + 4);
 
-    ctx.font = "9px ui-monospace, monospace";
+    ctx.font = "600 9px Titillium, 'Segoe UI', sans-serif";
     ctx.fillStyle = "rgba(255,255,255,0.45)";
     const label = d.referenceLabel ?? "reference";
     ctx.fillText(
@@ -1032,10 +1032,10 @@ export class Hud {
     ctx.textAlign = "left";
 
     ctx.fillStyle = "rgba(255,255,255,0.55)";
-    ctx.font = "10px ui-monospace, monospace";
+    ctx.font = "600 10px Titillium, 'Segoe UI', sans-serif";
     ctx.fillText("PENALTIES", x + 12, y + 18);
 
-    ctx.font = "600 15px ui-monospace, monospace";
+    ctx.font = "600 15px Titillium, 'Segoe UI', sans-serif";
     ctx.fillStyle = s.cones > 0 ? "#ff9f0a" : "rgba(255,255,255,0.75)";
     ctx.fillText(`CONES  ${s.cones}`, x + 12, y + 40);
     ctx.fillStyle = s.offCourse > 0 ? "#ff3b30" : "rgba(255,255,255,0.75)";
@@ -1043,7 +1043,7 @@ export class Hud {
 
     ctx.textAlign = "right";
     ctx.fillStyle = s.penaltyS > 0 ? "#ff9f0a" : "rgba(255,255,255,0.4)";
-    ctx.font = "11px ui-monospace, monospace";
+    ctx.font = "600 11px Titillium, 'Segoe UI', sans-serif";
     ctx.fillText(`+${s.penaltyS.toFixed(1)}s`, x + w - 12, y + 18);
   }
 
@@ -1193,7 +1193,7 @@ export class Hud {
     ctx.stroke();
 
     ctx.fillStyle = "rgba(255,255,255,0.4)";
-    ctx.font = "9px ui-monospace, monospace";
+    ctx.font = "600 9px Titillium, 'Segoe UI', sans-serif";
     ctx.textAlign = "center";
     ctx.fillText("2g", cx, cy - r - 4);
 
@@ -1230,7 +1230,7 @@ export class Hud {
     if (b > 0) ctx.fillRect(cx, y + 8, bw, 10);
     else ctx.fillRect(cx - bw, y + 8, bw, 10);
 
-    ctx.font = "8px ui-monospace, monospace";
+    ctx.font = "600 8px Titillium, 'Segoe UI', sans-serif";
     ctx.fillStyle = "rgba(255,255,255,0.45)";
     ctx.textAlign = "left";
     ctx.fillText("UNDER", x + 6, y + 22);
@@ -1242,7 +1242,7 @@ export class Hud {
     if (!s.message) return;
     const alert = s.messageLevel === "alert";
     ctx.textAlign = "center";
-    ctx.font = "600 26px ui-monospace, monospace";
+    ctx.font = "600 26px Titillium, 'Segoe UI', sans-serif";
     const tw = ctx.measureText(s.message).width;
     panel(ctx, W / 2 - tw / 2 - 20, H * 0.24, tw + 40, 46, 10);
     if (alert) {
@@ -1269,7 +1269,7 @@ export class Hud {
     if (s.lapInvalid) chips.push({ text: "LAP INVALID", side: 1 });
     if (!chips.length) return;
     const h = 40, y = 34, padX = 16;
-    ctx.font = "600 17px ui-monospace, monospace";
+    ctx.font = "600 17px Titillium, 'Segoe UI', sans-serif";
     for (const c of chips) c.w = ctx.measureText(c.text).width + padX * 2;
     const deltaHalf = 95, gap = 8;
     let rowX = W / 2 - (chips.reduce((a, c) => a + c.w, 0) + gap * (chips.length - 1)) / 2;
@@ -1301,7 +1301,7 @@ export class Hud {
     ctx.fillRect(0, 0, W, H);
     ctx.textAlign = "center";
     ctx.fillStyle = "#fff";
-    ctx.font = "600 40px ui-monospace, monospace";
+    ctx.font = "600 40px Titillium, 'Segoe UI', sans-serif";
     // The pause menu (index.html) carries the title and the actions; the
     // HUD only dims the frame behind it.
   }

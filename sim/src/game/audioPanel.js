@@ -12,10 +12,9 @@
 import { DEFAULT_MIX, MIX_LABELS } from "./audio.js";
 
 const NOTES = {
-  master: "Everything, including the fallback synth.",
+  master: "Everything.",
   engine:
-    "The physical exhaust model. Level already tracks how hard the engine is " +
-    "working -- idle sits about 20 dB below the limiter on its own.",
+    "Idle is already much quieter than full throttle, as on the car.",
   tyres: "Scrub and wheelspin. Turn it up to hear the limit approaching.",
   wind: "Rises with the square of speed.",
   cones: "The clatter when you knock one over. Worth +2 s, so worth hearing.",

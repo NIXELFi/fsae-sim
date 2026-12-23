@@ -43,7 +43,7 @@ import { serializeSetup, parseSetup, applySetup, setupFilename, diffSetup, model
 import { SetupAdjuster, ADJUSTABLE_PATHS, formatSetupValue } from "./vehicle/setupAdjust.js";
 import { applySlot, nextSlot, markEdited, saveSlot, loadSlots } from "./game/setupSlots.js";
 import { renderSetupCard, syncSetupCard } from "./game/setupCard.js";
-import { drawCoursePlan } from "./game/coursePlan.js";
+import { drawCoursePlan, drawCourseIcon } from "./game/coursePlan.js";
 import { Recorder, datumFor } from "./game/recorder.js";
 
 /** Below this many samples the driver never really started, so a dropped
@@ -105,7 +105,7 @@ const GEOMETRY_PATHS = ["wheelbaseM", "weightDistFront", "trackFrontM", "trackRe
  * browser fallback -- checked against package.json and tauri.conf.json by
  * `tools/validate.js`, so it cannot drift again either.
  */
-export let SIM_VERSION = "0.7.20";
+export let SIM_VERSION = "1.0.0";
 
 /** Ask the shell what build this is; browsers keep the fallback. */
 async function resolveSimVersion() {
@@ -209,6 +209,9 @@ class Game {
     this.orbitHeight = 1.05;
     this.orbitFocus = 0.42;
     this.orbitAuto = true;
+    /** What the launch screen covers, as fractions of the window. */
+    this.menuInset = { left: 0, bottom: 0 };
+    this.menuShift = null;
     this.wireWalkaround(dom);
 
     // Controls settings. Mounted here rather than in the boot sequence so the
@@ -359,7 +362,7 @@ class Game {
     this._ctx = { assists: this.assists, t: null, car: null };
 
     this.input.onPadChange = (connected, id) => {
-      dom.padStatus.textContent = connected ? shortPadName(id) : "not detected";
+      dom.padStatus.textContent = connected ? shortPadName(id) : /keyboard/i.test(dom.sControls?.textContent ?? "") ? "" : "Not detected";
       dom.padStatus.classList.toggle("ok", connected);
     };
   }
@@ -1647,7 +1650,7 @@ class Game {
         this.orbitHeight = Math.min(3.5, Math.max(0.06, this.orbitHeight + w.rise * 1.1 * dt));
         this.orbitRadius = Math.min(14, Math.max(1.2, this.orbitRadius * Math.exp(-w.zoom * 1.2 * dt)));
       } else if (this.orbitAuto && this.car.speed < 0.5) {
-        this.orbitAngle += 0.22 * dt;
+        this.orbitAngle += (this.dom.menu.hidden ? 0.22 : 0.07) * dt;
       }
     }
 
@@ -1714,8 +1717,23 @@ class Game {
     // Live, so the walkaround can be moved while looking at the car --
     // which is the entire point of having it.
     sv.radius = this.orbitRadius ?? cam.radius;
+    // Far enough back that the whole car fits beside the panels.
+    if (!this.dom.menu.hidden) {
+      const free = (1 - this.menuInset.left) * innerWidth / Math.max(1, innerHeight);
+      sv.radius *= Math.min(2.6, Math.max(1.15, 1.62 / Math.max(0.4, free)));
+    }
     sv.focusHeight = this.orbitFocus ?? cam.focusHeight;
     sv.orbitAngle = this.orbitAngle;
+    // Behind the launch screen the picture slides over, so the car stands in
+    // the middle of what the panels leave free.
+    sv.hideGate = !this.dom.menu.hidden;
+    if (this.dom.menu.hidden) { this.menuShift = null; sv.shiftX = 0; sv.shiftY = 0; }
+    else {
+      const m = this.menuShift ??= { x: this.menuInset.left, y: this.menuInset.bottom };
+      const k = 1 - Math.exp(-(this.lastDt ?? 1 / 60) * 9);
+      m.x += (this.menuInset.left - m.x) * k; m.y += (this.menuInset.bottom - m.y) * k;
+      sv.shiftX = m.x; sv.shiftY = m.y;
+    }
     scene.hubs = this.carGeometry().hubs;
     const sw = scene.wheels;
     sw.steerRad = this.car.delta;
@@ -2510,7 +2528,7 @@ class Game {
     const d = this.dom;
     const entry = this.finishRun;
     d.finishHead.textContent =
-      `${this.track?.name ?? ""}${this.driverName ? `  --  ${this.driverName}` : ""}`;
+      `${this.track?.name ?? ""}${this.driverName ? `, ${this.driverName}` : ""}`;
 
     // The score, laid out the way the scoring sheet is: what you drove, what
     // it cost, what it counts as.
@@ -2544,12 +2562,12 @@ class Game {
         if (this.track?.scoring?.kind === "skidpad") {
           // No +20 s on the skidpad: an off course, or the wrong laps, is a
           // DNF under the rulebook too (D.10.3.2, D.10.3.3).
-          rows.push(`<span class="v total pen">DNF - ${entry.off > 0 ? "OFF COURSE" : "TIMED LAPS NOT RUN"}</span>`);
+          rows.push(`<span class="v total pen">DNF, ${entry.off > 0 ? "off course" : "timed laps not run"}</span>`);
         } else if (this.track?.scoring?.kind === "accel") {
           // Nor on accel: an off course there is a DNF (D.9.3), not +20 s.
-          rows.push('<span class="v total pen">DNF - OFF COURSE</span>');
+          rows.push('<span class="v total pen">DNF, off course</span>');
         } else {
-          rows.push('<span class="v total pen">NO TIME - OFF COURSE</span>');
+          rows.push('<span class="v total pen">No time, off course</span>');
           const fsae = entry.raw + entry.cones * pen
             + entry.off * FSAE_OFF_COURSE_PENALTY_S;
           rows.push('<span class="k">Under FSAE +20s</span>');
@@ -2582,7 +2600,7 @@ class Game {
           const scored = penalisedSector(v, hit, pen);
           const verdict = sectorVerdict(scored, this.finishBestBefore[i], entry.valid !== false);
           let tag;
-          if (verdict.best) tag = '<span class="v" style="color:var(--gold)">best</span>';
+          if (verdict.best) tag = '<span class="v" style="color:var(--gold)">Best</span>';
           else if (verdict.delta == null) tag = '<span class="v"></span>';
           else if (verdict.delta > 0) tag = `<span class="v pen">+${verdict.delta.toFixed(3)}</span>`;
           else tag = `<span class="v">${verdict.delta.toFixed(3)}</span>`;
@@ -2613,7 +2631,7 @@ class Game {
     this.finishRunId = null;
     this.dom.finishMenu.hidden = true;
     // A session card borrows this DOM; put it back for the next finish.
-    document.getElementById("finishTitle").textContent = "RUN COMPLETE";
+    document.getElementById("finishTitle").textContent = "Run complete";
     document.getElementById("finishRoll").hidden = false;
   }
 
@@ -2641,14 +2659,14 @@ class Game {
     this.finished = true;
     const token = ++this._finishToken;
     const d = this.dom;
-    document.getElementById("finishTitle").textContent = "SESSION OVER";
+    document.getElementById("finishTitle").textContent = "Session over";
     d.finishHead.textContent =
-      `${this.track?.name ?? ""}${this.driverName ? `  --  ${this.driverName}` : ""}` +
-      `  --  ${laps.length} lap${laps.length === 1 ? "" : "s"}`;
+      `${this.track?.name ?? ""}${this.driverName ? `, ${this.driverName}` : ""}` +
+      `, ${laps.length} lap${laps.length === 1 ? "" : "s"}`;
     const rows = [];
     for (const lap of laps) {
       const tag = lap.valid === false ? '<span class="v pen">off course</span>'
-        : lap === best ? '<span class="v" style="color:var(--gold)">best</span>'
+        : lap === best ? '<span class="v" style="color:var(--gold)">Best</span>'
         : lap.cones > 0 ? `<span class="v pen">${lap.cones} cone${lap.cones === 1 ? "" : "s"}</span>`
         : '<span class="v"></span>';
       rows.push(`<span class="k">L${lap.lap}  ${fmt(lap.total)}</span>${tag}`);
@@ -2659,7 +2677,7 @@ class Game {
       rows.push(`<span class="v total">${fmt(best.total)}</span>`);
     } else {
       rows.push('<span class="k total">Best</span>');
-      rows.push('<span class="v total pen">NO VALID LAP</span>');
+      rows.push('<span class="v total pen">No valid lap</span>');
     }
     const sectors = this.track.sectors?.length ? this.track.sectors.length + 1 : 0;
     if (sectors && bestSectors.length === sectors && bestSectors.every((v) => v != null)) {
@@ -2795,8 +2813,7 @@ class Game {
         const d = dev(action);
         return [d, k].filter(Boolean).map((x) => `<kbd>${esc(x)}</kbd>`).join(" or ") || "<kbd>-</kbd>";
       };
-      menuHint.innerHTML = `${either("pause")} pauses; ${either("home")} returns here. ` +
-        `Drag the scene to look around the car.`;
+      menuHint.innerHTML = `Drag to look around the car. In the car, ${either("pause")} pauses and ${either("home")} comes back here.`;
     }
   }
 
@@ -3028,6 +3045,54 @@ function loadRecordPref() {
   try { return localStorage.getItem(RECORD_KEY) !== "0"; } catch { return true; }
 }
 
+/** Tell the camera how much of the window the launch screen covers. */
+function layoutMenu() {
+  if (!game || dom.menu.hidden) return;
+  const sheet = document.querySelector(".sheet").getBoundingClientRect();
+  const strip = document.querySelector(".session").getBoundingClientRect();
+  game.menuInset.left = Math.min(0.8, Math.max(0, sheet.right / innerWidth));
+  game.menuInset.bottom = Math.min(0.5, Math.max(0, 1 - strip.top / innerHeight));
+}
+
+/**
+ * The course list. Drawn from the hidden select, which stays the state: the
+ * launcher, the archive and the gamepad all still set and read that.
+ */
+function renderCourses() {
+  const host = document.getElementById("courses");
+  if (!host) return;
+  host.innerHTML = "";
+  for (const o of dom.trackSel.options) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "course"; b.dataset.course = o.value;
+    b.setAttribute("role", "radio");
+    b.innerHTML = `<span><b>${escHtml(o.textContent)}</b><small>${escHtml(o.dataset.sub ?? "")}</small></span><canvas aria-hidden="true"></canvas>`;
+    b.addEventListener("click", () => {
+      if (dom.trackSel.value === o.value && game?.track) return;
+      dom.trackSel.value = o.value;
+      dom.trackSel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    b.addEventListener("keydown", (e) => {
+      const next = e.key === "ArrowDown" ? b.nextElementSibling : e.key === "ArrowUp" ? b.previousElementSibling : null;
+      if (next) { e.preventDefault(); next.focus(); }
+    });
+    host.appendChild(b);
+  }
+  syncCourses();
+}
+function syncCourses() {
+  for (const b of document.querySelectorAll("#courses .course")) {
+    b.setAttribute("aria-checked", b.dataset.course === dom.trackSel.value ? "true" : "false");
+  }
+}
+/** The little maps: the fixed courses once, a random one when it is loaded. */
+async function drawCourseIcons() {
+  const put = (id, t) => { const c = document.querySelector(`#courses [data-course="${id}"] canvas`); if (c && t) drawCourseIcon(c, t); };
+  put("skidpad", skidpad()); put("accel", accel());
+  for (const t of TRACKS) if (t.url) await loadTrack(t.url).then((x) => put(t.id, x)).catch(() => {});
+  await loadVenue("./data/venue-mis.json").then((x) => put("mis", x)).catch(() => {});
+}
+
 /** Tabs on the launch screen. Every pane stays in the DOM; only one shows. */
 function wireTabs() {
   const tabs = [...document.querySelectorAll(".tab")];
@@ -3035,12 +3100,9 @@ function wireTabs() {
   const show = (name) => {
     for (const t of tabs) t.setAttribute("aria-selected", t.dataset.pane === name ? "true" : "false");
     for (const p of panes) p.classList.toggle("active", p.dataset.pane === name);
-    try { localStorage.setItem("fsae-sim.tab", name); } catch { /* ignore */ }
+    layoutMenu();
   };
   for (const t of tabs) t.addEventListener("click", () => show(t.dataset.pane));
-  let saved = null;
-  try { saved = localStorage.getItem("fsae-sim.tab"); } catch { /* ignore */ }
-  if (saved && tabs.some((t) => t.dataset.pane === saved)) show(saved);
   /** The next tab along, for the bumpers and the arrow keys. */
   const step = (dir) => {
     const i = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
@@ -3049,9 +3111,10 @@ function wireTabs() {
   // Left/right on a focused tab, the way a tablist is expected to work.
   for (const t of tabs) {
     t.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      const dir = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (dir) {
         e.preventDefault();
-        step(e.key === "ArrowRight" ? 1 : -1);
+        step(dir);
         tabs.find((x) => x.getAttribute("aria-selected") === "true")?.focus();
       }
     });
@@ -3083,24 +3146,23 @@ function updateSession() {
   const pt = game.powertrain;
   const engine = pt ? `${pt.peakPower.powerKW.toFixed(0)} kW at ${pt.peakPower.rpm} rpm` : "";
   const illegal = modelChanges();
-  dom.sCar.innerHTML = `<b>SDM26</b><small>${esc(engine)}${changed
-    ? ` <span class="changed">${changed} parameter${changed === 1 ? "" : "s"} changed</span>` : ""}` +
-    `${illegal.length ? ` <span class="uncounted" title="${esc(illegal.map((c) => c.label).join(", "))}">times will not count</span>` : ""}</small>`;
+  dom.sCar.innerHTML = `<b>${changed ? `${changed} change${changed === 1 ? "" : "s"}` : "Standard"}</b><small>` +
+    `${illegal.length ? `<span class="uncounted" title="${esc(illegal.map((c) => c.label).join(", "))}">times will not count</span>` : esc(engine)}</small>`;
   if (dom.paramBadge) dom.paramBadge.textContent = changed ? String(changed) : "";
 
   const aids = [];
-  if (dom.tcToggle.checked) aids.push("TC");
+  if (dom.tcToggle.checked) aids.push("Traction");
   if (dom.absToggle.checked) aids.push("ABS");
-  if (dom.autoToggle.checked) aids.push("auto gearbox");
+  if (dom.autoToggle.checked) aids.push("Auto shift");
   dom.sAids.innerHTML = aids.length
     ? `<b>${esc(aids.join(", "))}</b>`
-    : `<span class="off">none</span>`;
+    : `<b>None</b>`;
   if (dom.carBadge) dom.carBadge.textContent = aids.length ? String(aids.length) : "";
 
   if (game.etc) {
     const d = game.etc.describe();
     const name = game.etc.name === "custom" ? "Custom" : game.etc.name[0].toUpperCase() + game.etc.name.slice(1);
-    dom.sEtc.innerHTML = `<b>${esc(name)}</b><small>${esc(d.character)}, ${d.plateAtFullPedal}% plate at full pedal</small>`;
+    dom.sEtc.innerHTML = `<b>${esc(name)}</b><small>${d.plateAtFullPedal}% at full pedal</small>`;
   }
 
   const profile = game.input?.settings?.active?.();
@@ -3115,30 +3177,30 @@ function updateSession() {
     sRef.innerHTML = ref
       ? `<b>${esc(ref.label ?? "reference")}</b><small class="mono">${fmt(ref.lapS)}</small>`
       : pb
-        ? `<span class="off">your best this session</span><small>archive best ${fmt(pb.best)}, ${esc(pb.driver)}</small>`
-        : `<span class="off">your best this session</span>`;
+        ? `<b>${fmt(pb.best)}</b><small>${esc(pb.driver)}</small>`
+        : `<b>None yet</b>`;
   }
 
   if (dom.sDriver) {
-    const from = game.launchedBy ? `<small class="changed">set by the launcher, this session only</small>` : "";
+    const from = game.launchedBy ? `<small class="changed">From Helios</small>` : "";
     // The name box lives in this row; only the notes under it are rebuilt.
     const notes = dom.sDriver.querySelector(".driver-notes");
     if (notes) {
       notes.innerHTML = (game.sessionLabel ? `<small>${esc(game.sessionLabel)}</small>` : "") + from +
-        (game.driverName || !game.recording ? "" : `<small class="changed">unnamed: runs file as "Unknown"</small>`);
+        (game.driverName || !game.recording ? "" : `<small class="changed">Add a name to keep your times</small>`);
     }
     game.syncDriverUi?.();
   }
   if (dom.sRecording) {
     if (!game.recording) {
-      dom.sRecording.innerHTML = `<span class="off">off</span>`;
+      dom.sRecording.innerHTML = `<b>Off</b>`;
     } else if (game.saveError) {
       dom.sRecording.innerHTML = `<b class="changed">could not save</b><small>${esc(game.saveError)}</small>`;
     } else if (game.lastSavedRun) {
       const best = game.lastSavedRun.stats?.bestLapS;
-      dom.sRecording.innerHTML = `<b>on</b><small>last run saved${best != null ? `, best ${fmt(best)}` : ""}</small>`;
+      dom.sRecording.innerHTML = `<b>On</b><small>last run saved${best != null ? `, best ${fmt(best)}` : ""}</small>`;
     } else {
-      dom.sRecording.innerHTML = `<b>on</b><small>100 Hz, full telemetry</small>`;
+      dom.sRecording.innerHTML = `<b>On</b><small>full telemetry</small>`;
     }
   }
 }
@@ -3774,7 +3836,9 @@ async function boot() {
   }
 
   dom.startBtn.disabled = true;
-  dom.loadNote.textContent = "Loading course and engine data...";
+  dom.loadNote.textContent = "Loading the course";
+  renderCourses();
+  { const v = document.getElementById("menuVersion"); if (v) v.textContent = `Version ${SIM_VERSION}`; }
   let track, curve;
   try {
     ({ track, curve } = await game.load(selectedTrackId(dom)));
@@ -3789,38 +3853,31 @@ async function boot() {
   dom.loadNote.classList.remove("error");
 
   const showCourse = (track, curve) => {
-    const pt = game.powertrain;
-    const geometry = track.kind === "venue"
-      ? `<em>${(track.length / 1000).toFixed(2)} km</em> oval, <em>${track.width.toFixed(1)} m</em> wide, infield and apron driveable`
-      : `<em>${track.length.toFixed(0)} m</em>, <em>${track.cones.length}</em> cones, <em>${track.width.toFixed(1)} m</em> wide, ${track.closed ? "lapped" : "single run"}`;
     // A generated course says what it is made of and what it was built to,
     // because nobody has seen it before -- that is the point of it.
     const gen = track.generated;
-    const genRows = gen ? `
-      <div><span>Seed</span><b><em>${escHtml(gen.seed)}</em> &middot; id <em>${escHtml(gen.id)}</em> &middot; type the seed on another rig for the same course</b></div>
-      <div><span>Course</span><b>${escHtml(describeGenerated(gen))}</b></div>
-      <div><span>Rules</span><b>Built to ${escHtml(gen.rule)}: estimated <em>${gen.estimate.avgKmh.toFixed(0)} km/h</em> average
-        (rule ${GEN_EVENTS[gen.event].avgSpeedKmh.join("&ndash;")}), about <em>${fmt(gen.estimate.timeS)}</em> a ${track.closed ? "lap" : "run"}</b></div>` : "";
-    dom.specs.innerHTML = `
-      <div><span>Layout</span><b>${geometry}</b></div>${genRows}
-      <div><span>Engine</span><b><em>${pt.peakTorque.torqueNm.toFixed(1)} N.m</em> at ${pt.peakTorque.rpm} rpm,
-        <em>${pt.peakPower.powerKW.toFixed(1)} kW</em> at ${pt.peakPower.rpm} rpm</b></div>
-      <div><span>Source</span><b>${curve.name}</b></div>`;
+const genRows = gen ? `
+      <div><b>${escHtml(describeGenerated(gen))}</b></div>
+      <div><span>About ${fmt(gen.estimate.timeS)} a ${track.closed ? "lap" : "run"}. Type the same seed on another rig for the same course.</span></div>` : "";
+    dom.specs.innerHTML = genRows;
     if (dom.courseNote) {
-      dom.courseNote.textContent = gen
-        ? "A procedural course, laid out to the rulebook from the seed: straights, constant turns, hairpins, slaloms and chicanes with the rules' dimensions. Same seed, same course, on any machine. Cones score +2 s each; leaving the course voids the run (autocross) or the lap (endurance)."
-        : track.scoring?.kind === "skidpad"
-        ? "The FSAE skidpad (D.10), built from the rulebook: two laps right, two left. The score is the average of the second right and second left laps; a cone is +0.125 s, and leaving the course is a DNF."
-        : track.scoring?.kind === "accel"
-        ? "The FSAE acceleration event (D.9), built from the rulebook: 75 m, staged 0.3 m back and timed from the nose crossing the start line to the finish. A cone is +2 s; leaving the course is a DNF."
-        : track.kind === "venue"
-        ? "Michigan International Speedway, the oval with its infield and apron. Free driving: nothing here is a competition course."
-        : "Traced 2026 Michigan geometry from the Helios lap sim, resampled to 1 m. Cones score +2 s each; leaving the course voids the run (autocross) or the lap (endurance).";
+      const facts = track.kind === "venue"
+        ? `${(track.length / 1000).toFixed(2)} km oval. Nothing here is timed.`
+        : `${track.length.toFixed(0)} m, ${track.cones.length} cones, ${track.width.toFixed(1)} m wide. `;
+      dom.courseNote.textContent = facts + (track.kind === "venue" ? ""
+        : track.scoring?.kind === "skidpad" ? "Score is the average of the second lap each way. A cone adds 0.125 s. Leaving the course is a DNF."
+        : track.scoring?.kind === "accel" ? "A cone adds 2 s. Leaving the course is a DNF."
+        : `A cone adds 2 s. Leaving the course voids the ${track.closed ? "lap" : "run"}.`);
     }
     drawCoursePlan(dom.coursePlan, track);
-    updateSession();
+    if (gen) { const c = document.querySelector(`#courses [data-course="${dom.trackSel.value}"] canvas`); if (c) drawCourseIcon(c, track); }
+    // A fresh course is met from the front quarter, wherever the grid points.
+    if (dom.menu && !dom.menu.hidden) { game.orbitAngle = -game.car.psi - 0.7; game.orbitAuto = true; }
+    syncCourses(); layoutMenu(); updateSession();
   };
+  renderCourses();
   showCourse(track, curve);
+  void drawCourseIcons();
 
   dom.loadNote.textContent = "";
   dom.startBtn.disabled = false;
@@ -3829,7 +3886,7 @@ async function boot() {
   const loadCourse = async () => {
     const seq = ++loadSeq;
     dom.startBtn.disabled = true;
-    dom.loadNote.textContent = "Loading course...";
+    dom.loadNote.textContent = "Loading the course";
     dom.loadNote.classList.remove("error");
     try {
       const loaded = await game.load(selectedTrackId(dom));
@@ -3857,7 +3914,7 @@ async function boot() {
     pickCourse();
   };
   dom.trackSel.addEventListener("change", () => {
-    syncSeedRow(dom);
+    syncSeedRow(dom); syncCourses();
     if (isGeneratedChoice(dom.trackSel.value) && !normaliseSeed(dom.seed.value)) dom.seed.value = randomSeed();
     pickCourse();
   });
@@ -3891,7 +3948,7 @@ async function boot() {
     game.endRun("window-closed");
     if (rigNative.available()) rigNative.stop();
   });
-  window.addEventListener("resize", () => { if (game?.track) drawCoursePlan(dom.coursePlan, game.track); });
+  window.addEventListener("resize", () => { if (game?.track) drawCoursePlan(dom.coursePlan, game.track); layoutMenu(); });
 
   // Launch-screen zoom and the in-drive card scale, from the window size.
   // See the `--menu-zoom` / `--ui` rules in index.html.
@@ -3905,21 +3962,15 @@ async function boot() {
   };
   applyUiScale();
   window.addEventListener("resize", applyUiScale);
-  // The session card's scroll shadow: on while rows sit under the sticky
-  // Start button.
-  const sessionCard = document.querySelector(".session");
-  if (sessionCard) {
-    const syncShadow = () => sessionCard.classList.toggle("more-below",
-      sessionCard.scrollTop + sessionCard.clientHeight < sessionCard.scrollHeight - 2);
-    sessionCard.addEventListener("scroll", syncShadow, { passive: true });
-    window.addEventListener("resize", syncShadow);
-    if (typeof ResizeObserver !== "undefined") {
-      const ro = new ResizeObserver(syncShadow);
-      ro.observe(sessionCard);
-      for (const c of sessionCard.children) ro.observe(c);
-    }
-    syncShadow();
-  }
+  // The strip: each fact opens the place that changes it.
+  const setupPop = document.getElementById("setupPop"), setupBtn = document.getElementById("setupBtn");
+  const showSetup = (on) => {
+    setupPop.hidden = !on; setupBtn.setAttribute("aria-expanded", on ? "true" : "false");
+    try { localStorage.setItem("fsae-sim.setupOpen", on ? "1" : "0"); } catch { /* ignore */ }
+  };
+  setupBtn.addEventListener("click", () => showSetup(setupPop.hidden));
+  try { showSetup(localStorage.getItem("fsae-sim.setupOpen") === "1"); } catch { showSetup(false); }
+  for (const b of document.querySelectorAll("[data-go]")) b.addEventListener("click", () => tabs.show(b.dataset.go));
 
   const sync = () => {
     game.assists.traction = dom.tcToggle.checked;
@@ -3989,9 +4040,9 @@ async function boot() {
       recentSel.innerHTML = opts.join("");
       recentSel.hidden = !game.recentDrivers.length;
     }
-    const who = game.driverName || "no name (files as Unknown)";
+    const who = game.driverName || "No name yet";
     for (const el of document.querySelectorAll("[data-driving-as]")) {
-      el.innerHTML = `Driving as <b>${escHtml(who)}</b>`;
+      el.innerHTML = `Driver <b>${escHtml(who)}</b>`;
       el.classList.toggle("unnamed", !game.driverName);
     }
   };
@@ -4224,17 +4275,17 @@ async function boot() {
 
   // The settings a driver stops to change, on the card, so changing them
   // does not mean going Home and ending the recording.
-  const DASH_LABELS = { auto: "car + overlay outside", overlay: "screen overlay", car: "car's only" };
+  const DASH_LABELS = { auto: "Car, overlay outside", overlay: "Overlay", car: "Car only" };
   const pauseEl = (id) => document.getElementById(id);
   const refreshPauseCard = () => {
     const set = (id, v) => { const b = pauseEl(id)?.querySelector("b"); if (b) b.textContent = v; };
     set("pauseCamera", CAMERAS[game.cameraIndex]?.name ?? "");
-    set("pauseDensity", game.hud.density);
+    set("pauseDensity", game.hud.density.replace(/^./, (c) => c.toUpperCase()));
     set("pauseDash", DASH_LABELS[game.hud.dashMode] ?? game.hud.dashMode);
-    set("pauseTc", game.assists.traction ? "on" : "off");
-    set("pauseGpuHold", !game.gpuHold.supported ? "n/a" : game.gpuHold.enabled ? "on" : "off");
+    set("pauseTc", game.assists.traction ? "On" : "Off");
+    set("pauseGpuHold", !game.gpuHold.supported ? "Not available" : game.gpuHold.enabled ? "On" : "Off");
     const q = game.renderer.quality;
-    set("pauseGraphics", game.graphicsChoice === "auto" ? `auto (${q.label})` : q.label);
+    set("pauseGraphics", game.graphicsChoice === "auto" ? `Auto (${q.label})` : q.label);
     const note = pauseEl("pauseGraphicsNote");
     if (note) {
       note.textContent = q.msaa !== game.renderer.msaa

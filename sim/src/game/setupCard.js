@@ -19,19 +19,15 @@ import { SETUP_META, modelChanges } from "../vehicle/setupFile.js";
 import { QUICK_SETUP_PATHS } from "./specSheet.js";
 import { SLOT_IDS, slotSummary, loadSlots } from "./setupSlots.js";
 
-/**
- * Dash-style short names, so eight rows fit a narrow column and read like the
- * HUD's setup panel rather than like the spec sheet. Same order as the Car
- * tab's block (`QUICK_SETUP_PATHS`), which is the order everything else uses.
- */
+/** Plain short names. Same order as the Car tab's block (`QUICK_SETUP_PATHS`). */
 const SHORT = {
-  "roll.rsdFront": "RSD-F",
-  brakeBiasFront: "BB-F",
-  "diff.preloadNm": "PRELD",
-  "diff.coastLock": "LOCK-OFF",
-  "diff.powerLock": "LOCK-ON",
-  launchRpm: "LC",
-  finalDrive: "FINAL",
+  "roll.rsdFront": "Front roll stiffness",
+  brakeBiasFront: "Front brake bias",
+  "diff.preloadNm": "Diff preload",
+  "diff.coastLock": "Diff lock, off throttle",
+  "diff.powerLock": "Diff lock, on throttle",
+  launchRpm: "Launch rpm",
+  finalDrive: "Final drive",
 };
 
 /** Decimals a step implies: 0.05 prints 2, 100 prints 0. */
@@ -82,18 +78,18 @@ export function renderSetupCard(root, { onChange, onSlot, model = false, onLook 
     </div>
     ${model ? `
     <div class="sn-model" data-model title="Which vehicle model drives this run. Bicycle is the validated one. 4-wheel is the beta double track: the body rolls and pitches on its springs and every wheel has its own camber. A lap on the beta model counts on its own leaderboard, beside the bicycle's, not against it.">
-      <span class="sn-name">MODEL</span>
+      <span class="sn-name">Physics</span>
       <button class="secondary" data-model-set="2">Bicycle</button>
       <button class="secondary" data-model-set="3">4-wheel &beta;</button>
     </div>` : ""}
     ${onLook ? `
     <div class="sn-model" data-look title="How the car looks, and nothing else: the physics, timing, cones and force feedback are identical either way, and your times count on both.">
-      <span class="sn-name">LOOK</span>
+      <span class="sn-name">Look</span>
       <button class="secondary" data-look-set="cad">SDM26</button>
       <button class="secondary" data-look-set="classic">Classic</button>
     </div>` : ""}
     <div class="sn-model sn-eye" data-eye title="Eye height in the cockpit view, over the range the head restraint allows (the helmet must meet the pad 50 mm inside its edges). Where the driver sits, not the car: times count at any setting. Double-click to put it back.">
-      <span class="sn-name">EYE</span>
+      <span class="sn-name">Eye height</span>
       <input type="range" min="${EYE_HEIGHT_RANGE_M[0]}" max="${EYE_HEIGHT_RANGE_M[1]}" step="0.005" aria-label="Eye height">
       <span class="sn-unit" data-eye-val></span>
     </div>
@@ -219,7 +215,7 @@ export function syncSetupCard(root, note = null) {
   const slots = loadSlots();
   const chip = root.querySelector("[data-slot-chip]");
   if (chip) {
-    chip.textContent = slots.active ? `slot ${slots.active}` : "unsaved";
+    chip.textContent = slots.active ? `Slot ${slots.active}` : "";
     chip.classList.toggle("off", !slots.active);
   }
   for (const el of root.querySelectorAll(".sn-slot")) {

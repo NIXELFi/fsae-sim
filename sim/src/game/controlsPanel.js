@@ -32,7 +32,7 @@ const PROFILE_NOTES = {
     "the button names differ and the triggers are longer.",
   wheel:
     "Your hands are the input, so the software should get out of the way. " +
-    "Deadzone 0 and response curve 1.00 are correct here -- anything else is " +
+    "Deadzone 0 and response curve 1.00 are correct here; anything else is " +
     "smoothing away real information.",
 };
 
@@ -396,7 +396,7 @@ export class ControlsPanel {
         "to the rim. That split is an upper bound: real brakes apply equal torque both sides (see v2.1). " +
         "The car handles exactly as in v1; only the rim torque differs, and it is logged.",
       3: "v2.1: v2, and each front wheel gets its own speed. With equal brake torque both sides the scrub " +
-        "moments mostly cancel until the unloaded inside front locks -- then the rim goes light. Plus the " +
+        "moments mostly cancel until the unloaded inside front locks, then the rim goes light. Plus the " +
         "caster/KPI return torque at speed. This CHANGES THE CAR, not " +
         "just the rim: expect an inside-front lock and a little brake yaw on trail-braking entries. " +
         "Desktop rig only; in a browser it behaves as v2.",
@@ -417,7 +417,7 @@ export class ControlsPanel {
         const over = c.buttons > 128 ? ` (only the first 128 are readable)` : "";
         return `${i === 0 ? "Base" : `Dev ${i + 1}`}: ${c.buttons} buttons${over}, ${c.hats} hat${c.hats === 1 ? "" : "s"}, ${c.axes} axes`;
       });
-      box.append(el("small", "ctl-hint", caps.join(" · ")));
+      box.append(el("small", "ctl-hint", caps.join(", ")));
     }
 
     // Which base, when there is a choice.
@@ -560,7 +560,7 @@ export class ControlsPanel {
         "ctl-hint",
         "Click a row, then move the thing it is for: the axis that moves is " +
           "the one it binds to. Sweeping a pedal all the way and letting it go " +
-          "also calibrates its travel -- so take your feet off the others " +
+          "also calibrates its travel, so take your feet off the others " +
           "first, or the one you are resting on is read as its own rest " +
           "position. Esc stops listening.",
       ),
@@ -590,7 +590,7 @@ export class ControlsPanel {
         box.append(el("small", "ctl-hint ctl-warn",
           `${onBase.join(", ")} ${onBase.length === 1 ? "is" : "are"} set to an axis on ` +
           `the base (0-7). If your pedals are the separate device above, that is why ` +
-          `they do nothing -- click Re-detect and sweep each one.`));
+          `they do nothing. Click Re-detect and sweep each one.`));
       }
     }
 
@@ -762,7 +762,7 @@ export class ControlsPanel {
       (s.isOverridden(id, `keys.${action.id}`) ? " changed" : "");
     keyBtn.textContent = codes.length ? codes.map(keyLabel).join(" / ") : "--";
     keyBtn.title = codes.length
-      ? `${codes.join(", ")}  --  click to rebind, right-click to clear`
+      ? `${codes.join(", ")}, click to rebind, right-click to clear`
       : "Click to bind a key";
     keyBtn.addEventListener("click", () => {
       this.listen(keyBtn, "key", null, (r) => {
@@ -809,7 +809,7 @@ export class ControlsPanel {
     devBtn.className += bound ? "" : " unset";
     if (s.isOverridden(id, `buttons.${slot}`)) devBtn.className += " changed";
     devBtn.title = bound
-      ? `Button ${index}  --  click to rebind, right-click to clear`
+      ? `Button ${index}, click to rebind, right-click to clear`
       : "Click, then press the button you want";
     devBtn.addEventListener("click", () => {
       this.listen(devBtn, "button", null, (r) => {
@@ -846,7 +846,7 @@ export class ControlsPanel {
     this.input.refreshProfile();
     this.onChange?.();
     this.pendingMsg = putBack
-      ? `${note}  Pause had nothing left, so Esc is back -- something has to stop the game.`
+      ? `${note}  Pause had nothing left, so Esc is back: something has to stop the game.`
       : note;
     this.render();
   }
@@ -956,7 +956,7 @@ export class ControlsPanel {
       if (monitor && monitor.isConnected) {
         const axes = this.input.rawAxes || [];
         if (!axes.length) {
-          monitor.textContent = "(no device -- connect one and press a button)";
+          monitor.textContent = "(no device: connect one and press a button)";
         } else {
           const rows = axes.map((v, i) => `axis ${i}: ${v >= 0 ? " " : ""}${v.toFixed(3)}`);
           // The pedals as the CAR sees them, under the raw numbers.

@@ -121,7 +121,7 @@ export async function listRuns(limit = 200) {
 
 /** Where runs are being written. Shown on the launch screen. */
 export async function runsDirectory() {
-  if (!isDesktop) return "(browser: runs download instead)";
+  if (!isDesktop) return "your Downloads folder";
   return invoke("runs_directory");
 }
 

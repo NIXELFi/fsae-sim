@@ -824,7 +824,7 @@ export class ReplayPanel {
       const lap = r.lapAt(t);
       const h = this.el.hover;
       h.hidden = false;
-      h.textContent = lap ? `${fmt(t)} · L${lap.lap}` : fmt(t);
+      h.textContent = lap ? `${fmt(t)}, lap ${lap.lap}` : fmt(t);
       // Kept inside the bar's ends.
       const px = a * box.width;
       h.style.left = `${px}px`;
